@@ -12,6 +12,7 @@
 </p>
 <!-- support -->
 <p align="center">
+  <a href="https://app.lava.top/products/82c5659e-db9f-45ee-a431-c29c0f8c1c79/d37f6819-a0d0-4ed1-a112-ca40487f87c5?currency=USD"><img src="media/support-lava-en.svg" width="216" height="56" alt="Buy me a coffee · LAVA.TOP  /  USD · EUR"></a> &nbsp;
   <a href="https://boosty.to/zondybtw/donate"><img src="media/support-boosty-en.svg" width="216" height="56" alt="Support in rubles · BOOSTY  /  RUB"></a>
   <br>
   <em>Donations support my work on VR mods. All builds are free.</em>
