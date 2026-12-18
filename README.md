@@ -3,6 +3,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/zondy1i/stalker-cop-vr-quest/releases/download/v0.1.0-alpha.1/CoPVR-Quest-Alpha1.apk"><strong>Download APK</strong></a>　·　
   <a href="https://github.com/zondy1i/stalker-cop-vr-quest/releases"><strong>Releases</strong></a>　·　
   <a href="#installation">Installation</a>　·　
   <a href="https://github.com/zondy1i/stalker-cop-vr-quest/issues/new?template=bug-en.yml"><strong>Report a bug</strong></a>　·　
@@ -38,10 +39,11 @@ Explore the Zone in standalone VR. Check the PDA on your forearm, draw a weapon 
 
 You’ll need your own PC installation of **S.T.A.L.K.E.R. Call of Pripyat 1.6.02** and the **Quest APK**. The APK includes the VR files. The original game files come from your PC.
 
-1. **Install the APK** from [Releases](https://github.com/zondy1i/stalker-cop-vr-quest/releases) on your Quest using SideQuest or your preferred APK installer. Look for the `.apk` file under **Assets**.
-2. **Copy the game folder.** Connect the headset to your PC by USB and allow file transfers. Copy the entire installed game folder to the top level of the headset’s internal shared storage or into `Download`. Keep its original name.
-3. **Open the launcher.** In your Quest library, open **Unknown Sources → S.T.A.L.K.E.R. CoP VR**. Select **Allow access**, grant access to all files, then return to the launcher.
-4. **Press Play in VR.** If the game wasn’t detected, select **Choose folder** and pick the folder that contains `fsgame.ltx`, `resources` and `levels`. The launcher installs the VR files automatically on first launch.
+1. **[Download CoPVR-Quest-Alpha1.apk](https://github.com/zondy1i/stalker-cop-vr-quest/releases/download/v0.1.0-alpha.1/CoPVR-Quest-Alpha1.apk)** to your computer. On the [Alpha 1 release page](https://github.com/zondy1i/stalker-cop-vr-quest/releases/tag/v0.1.0-alpha.1), scroll down to **Assets**, expand the list and click **CoPVR-Quest-Alpha1.apk**. The **Source code** archives are for developers only.
+2. **Install the APK on your Quest.** Select the downloaded `CoPVR-Quest-Alpha1.apk` in SideQuest or your preferred APK installer. Leave the file intact.
+3. **Copy the game folder.** Connect the headset to your PC by USB and allow file transfers. Copy the entire installed game folder to the top level of the headset’s internal shared storage or into `Download`. Keep its original name.
+4. **Open the launcher.** In your Quest library, open **Unknown Sources → S.T.A.L.K.E.R. CoP VR**. Select **Allow access**, grant access to all files, then return to the launcher.
+5. **Press Play in VR.** If the game wasn’t detected, select **Choose folder** and pick the folder that contains `fsgame.ltx`, `resources` and `levels`. The launcher installs the VR files automatically on first launch.
 
 <details>
 <summary><strong>See the launcher and a gameplay screenshot</strong></summary>

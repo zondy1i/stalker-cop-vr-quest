@@ -14,7 +14,7 @@ The repository contains the Quest port as editable source files over [CWR-Ports/
 | Native dependency changes | `Externals/`, `cmake/`, `scripts/` |
 | Regression tests | `tests/` |
 
-The repository excludes the original game data, packaged VR assets, private signing keys and profiling data. For a playable build you need the [Alpha 1 APK](https://github.com/zondy1i/stalker-cop-vr-quest/releases) for its VR overlay and your own copy of Call of Pripyat 1.6.02 on the headset. You can compile the native library without the APK.
+The repository excludes the original game data, packaged VR assets, private signing keys and profiling data. For a playable build you need the [Alpha 1 APK](https://github.com/zondy1i/stalker-cop-vr-quest/releases/download/v0.1.0-alpha.1/CoPVR-Quest-Alpha1.apk) for its VR overlay and your own copy of Call of Pripyat 1.6.02 on the headset. You can compile the native library without the APK.
 
 ## Tools
 
