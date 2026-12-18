@@ -21,6 +21,11 @@ Explore the Zone in standalone VR. Check the PDA on your forearm, draw a weapon 
 
 > **Found a bug?** Please report it in [GitHub Issues](https://github.com/zondy1i/stalker-cop-vr-quest/issues), even if we’ve already talked about it on Discord. I work on this in my spare time and will fix what I can, when I can. I can’t promise a timeline for individual fixes.
 
+## Known issues
+
+- **Dropped magazines.** A tester couldn’t pick up a magazine after dropping it on the ground. They couldn’t find a way to crouch or grab it from a distance.
+- **Water rendering.** Water appears in the left eye only. It’s missing from the right eye.
+
 ## Installation
 
 You’ll need your own PC installation of **S.T.A.L.K.E.R. Call of Pripyat 1.6.02** and the **Quest APK**. The APK includes the VR files. The original game files come from your PC.
