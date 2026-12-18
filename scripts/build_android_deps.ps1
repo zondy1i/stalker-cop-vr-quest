@@ -139,6 +139,15 @@ if (-not (Test-Path "$Prefix\lib\libSDL2.so")) {
 if (-not (Test-Path "$Prefix\lib\libopenal.so")) {
     $src = Join-Path $SrcDir "openal-soft"
     if (-not (Test-Path $src)) { git clone --depth 1 --branch 1.23.1 https://github.com/kcat/openal-soft.git $src }
+    # OpenAL 1.23.1 passes an unquoted absolute path through LINK_FLAGS.
+    # Let CMake escape the single linker argument for paths containing spaces.
+    $cmakeFile = Join-Path $src 'CMakeLists.txt'
+    $contents = [IO.File]::ReadAllText($cmakeFile)
+    $original = 'LINK_FLAGS " -Wl,--version-script=${OpenAL_SOURCE_DIR}/libopenal.version"'
+    if ($contents.Contains($original)) {
+        $fixed = $contents.Replace($original, 'LINK_OPTIONS "-Wl,--version-script=${OpenAL_SOURCE_DIR}/libopenal.version"')
+        [IO.File]::WriteAllText($cmakeFile, $fixed, [Text.UTF8Encoding]::new($false))
+    }
     Invoke-CMakeBuild "OpenAL Soft" $src (Join-Path $BuildDir "openal-soft") @(
         "-DLIBTYPE=SHARED", "-DALSOFT_UTILS=OFF", "-DALSOFT_EXAMPLES=OFF",
         "-DALSOFT_TESTS=OFF", "-DALSOFT_BACKEND_OPENSL=ON", "-DALSOFT_BACKEND_AAUDIO=OFF"
