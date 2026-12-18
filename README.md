@@ -60,6 +60,7 @@ You’ll need your own PC installation of **S.T.A.L.K.E.R. Call of Pripyat 1.6.0
 Please [search existing issues](https://github.com/zondy1i/stalker-cop-vr-quest/issues?q=is%3Aissue) before [opening a report](https://github.com/zondy1i/stalker-cop-vr-quest/issues/new?template=bug-en.yml). If someone already reported the same problem, add your findings there. Use one issue per bug. English and Russian are both welcome.
 
 - Tell me **where you were**, what you did just before the bug, what happened and how often you can reproduce it.
+- Tell us **where you got the PC game files** (Steam, GOG, retail disc or another source). Include the game version if known, e.g. **GOG, 1.6.02**.
 - Include your **Quest model, build, graphics preset, refresh rate and ASW setting**. For performance problems, mention the area and any FPS readings you have.
 - Attach a **screenshot or short video** if possible. Some ASW artifacts only show up inside the headset. A description of what you saw and how you moved is useful too.
 

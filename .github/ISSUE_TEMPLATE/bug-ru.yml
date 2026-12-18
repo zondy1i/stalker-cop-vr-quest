@@ -16,6 +16,14 @@ body:
     placeholder: Альфа 1, Quest 3S
   validations:
     required: true
+- type: input
+  id: game-source
+  attributes:
+    label: Откуда у вас файлы ПК-версии игры?
+    description: Укажите источник (Steam, GOG, диск или другой) и версию игры, если она известна. Если не знаете источник, напишите «Не знаю».
+    placeholder: GOG, 1.6.02
+  validations:
+    required: true
 - type: dropdown
   id: area
   attributes:

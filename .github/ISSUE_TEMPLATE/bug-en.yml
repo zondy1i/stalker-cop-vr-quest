@@ -16,6 +16,14 @@ body:
     placeholder: Alpha 1, Quest 3S
   validations:
     required: true
+- type: input
+  id: game-source
+  attributes:
+    label: Where did you get the PC game files?
+    description: Name the source (Steam, GOG, retail disc or another source) and the game version if known. If you’re unsure of the source, enter “Unknown”.
+    placeholder: GOG, 1.6.02
+  validations:
+    required: true
 - type: dropdown
   id: area
   attributes:
