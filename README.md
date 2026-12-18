@@ -24,7 +24,7 @@ Explore the Zone in standalone VR. Check the PDA on your forearm, draw a weapon 
 ## Known issues
 
 - **Dropped magazines.** A tester couldn’t pick up a magazine after dropping it on the ground. They couldn’t find a way to crouch or grab it from a distance.
-- **Water rendering.** Water appears in the left eye only. It’s missing from the right eye.
+- **Water rendering.** With certain rendering settings, water is visible only in the left eye.
 
 ## Installation
 
