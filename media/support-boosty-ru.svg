@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="216" height="56" viewBox="0 0 216 56" role="img" aria-labelledby="title">
+  <title id="title">Поддержать в ₽ · BOOSTY  /  RUB</title>
+  <rect x=".5" y=".5" width="215" height="55" rx="8" fill="#192621" stroke="#596c5c"/>
+  <g fill="none" stroke="#f4b65d" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M27 40 16 29C8 20 20 11 27 20c7-9 19 0 11 9Z"/><path stroke-width="1.7" d="M20 28h4l2-4 3 8 2-4h3"/>
+  </g>
+  <path stroke="#485b51" d="M52 12v32"/>
+  <text x="65" y="26" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" fill="#f3f0e2">Поддержать в ₽</text>
+  <text x="65" y="42" font-family="Consolas, monospace" font-size="10.5" letter-spacing=".5" fill="#c3d1c5">BOOSTY  /  RUB</text>
+</svg>

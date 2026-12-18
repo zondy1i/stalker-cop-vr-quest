@@ -10,6 +10,13 @@
   <a href="BUILDING.md">Build from source</a>　·　
   <a href="README.ru.md">Русский</a>
 </p>
+<!-- support -->
+<p align="center">
+  <a href="https://boosty.to/zondybtw/donate"><img src="media/support-boosty-en.svg" width="216" height="56" alt="Support in rubles · BOOSTY  /  RUB"></a>
+  <br>
+  <em>Donations support my work on VR mods. All builds are free.</em>
+</p>
+<!-- /support -->
 
 # Call of Pripyat VR for Meta Quest
 

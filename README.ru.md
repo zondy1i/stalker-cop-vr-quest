@@ -10,6 +10,13 @@
   <a href="BUILDING.md">Сборка</a>　·　
   <a href="README.md">English</a>
 </p>
+<!-- support -->
+<p align="center">
+  <a href="https://boosty.to/zondybtw/donate"><img src="media/support-boosty-ru.svg" width="216" height="56" alt="Поддержать в ₽ · BOOSTY  /  RUB"></a>
+  <br>
+  <em>Поддержать мою работу над VR-модами можно по желанию. Сборки доступны бесплатно.</em>
+</p>
+<!-- /support -->
 
 # «Зов Припяти» в VR для Meta Quest
 
