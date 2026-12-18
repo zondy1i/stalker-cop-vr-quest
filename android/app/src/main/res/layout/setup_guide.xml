@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:padding="22dp" android:background="#1B211F">
+    <TextView style="@style/Label" android:textSize="22sp" android:text="@string/title_help"/>
+    <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:layout_marginVertical="10dp" android:fadeScrollbars="false">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingEnd="14dp">
+            <TextView style="@style/Step" android:text="@string/step1" android:layout_marginTop="0dp"/>
+            <TextView style="@style/Body" android:text="@string/help1"/>
+            <TextView style="@style/Step" android:text="@string/step2"/>
+            <TextView style="@style/Body" android:text="@string/help2"/>
+            <TextView style="@style/Body" android:text="@string/lang_hint" android:layout_marginTop="14dp"/>
+            <TextView style="@style/Step" android:id="@+id/pathLabel" android:text="@string/path_label"/>
+            <TextView style="@style/Body" android:id="@+id/guidePath" android:textIsSelectable="true"/>
+        </LinearLayout>
+    </ScrollView>
+    <LinearLayout style="@style/Row">
+        <Button style="@style/Action" android:text="@string/close" android:id="@+id/close"/>
+        <Space android:layout_width="0dp" android:layout_weight="1" android:layout_height="1dp"/>
+        <Button style="@style/Action" android:text="@string/manual" android:id="@+id/manual"/>
+        <Button style="@style/Primary" android:id="@+id/guideAction" android:layout_marginStart="8dp"/>
+    </LinearLayout>
+</LinearLayout>

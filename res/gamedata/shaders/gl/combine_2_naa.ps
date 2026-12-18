@@ -1,0 +1,237 @@
+#include "common.h"
+#include "mblur.h"
+#include "dof.h"
+#include "iostructs\p_naa_AA_combine.h"
+
+// CoPVR upgraded 5-step perceptual FXAA 3.11 in FP16 (mediump); uniform allows controlled on/off diagnostics.
+uniform float4 copvr_post_aa;
+mediump float copvr_luma(mediump float3 rgb)
+{
+	// Perceptual sqrt(luma) catches dark silhouettes (branches, sights, indoor railings) without blurring flat areas.
+	return sqrt(max(dot(rgb, float3(0.299, 0.587, 0.114)), 0.0));
+}
+
+mediump float3 copvr_fxaa311(float2 uv, mediump float3 rgbM, float2 rcpFrame)
+{
+	mediump float lumaM = copvr_luma(rgbM);
+
+	mediump float lumaN = copvr_luma(tex2D(s_image, uv + float2( 0.0,         rcpFrame.y)).rgb);
+	mediump float lumaS = copvr_luma(tex2D(s_image, uv + float2( 0.0,        -rcpFrame.y)).rgb);
+	mediump float lumaE = copvr_luma(tex2D(s_image, uv + float2( rcpFrame.x,  0.0       )).rgb);
+	mediump float lumaW = copvr_luma(tex2D(s_image, uv + float2(-rcpFrame.x,  0.0       )).rgb);
+
+	mediump float rangeMin = min(lumaM, min(min(lumaN, lumaS), min(lumaE, lumaW)));
+	mediump float rangeMax = max(lumaM, max(max(lumaN, lumaS), max(lumaE, lumaW)));
+	mediump float range = rangeMax - rangeMin;
+
+	// Early exit on flat areas (zero blur on flat textures)
+	if (range < max(0.0312, rangeMax * 0.11))
+	{
+		return rgbM;
+	}
+
+	mediump float lumaNW = copvr_luma(tex2D(s_image, uv + float2(-rcpFrame.x,  rcpFrame.y)).rgb);
+	mediump float lumaNE = copvr_luma(tex2D(s_image, uv + float2( rcpFrame.x,  rcpFrame.y)).rgb);
+	mediump float lumaSW = copvr_luma(tex2D(s_image, uv + float2(-rcpFrame.x, -rcpFrame.y)).rgb);
+	mediump float lumaSE = copvr_luma(tex2D(s_image, uv + float2( rcpFrame.x, -rcpFrame.y)).rgb);
+
+	mediump float lumaNS = lumaN + lumaS;
+	mediump float lumaWE = lumaW + lumaE;
+	mediump float subpixRcpRange = 1.0 / range;
+	mediump float subpixNSWE = lumaNS + lumaWE;
+	mediump float edgeHorz1 = (-2.0 * lumaM) + lumaNS;
+	mediump float edgeVert1 = (-2.0 * lumaM) + lumaWE;
+
+	mediump float lumaNESE = lumaNE + lumaSE;
+	mediump float lumaNWNE = lumaNW + lumaNE;
+	mediump float edgeHorz2 = (-2.0 * lumaE) + lumaNESE;
+	mediump float edgeVert2 = (-2.0 * lumaN) + lumaNWNE;
+
+	mediump float lumaNWSW = lumaNW + lumaSW;
+	mediump float lumaSWSE = lumaSW + lumaSE;
+	mediump float edgeHorz4 = (abs(edgeHorz1) * 2.0) + abs(edgeHorz2);
+	mediump float edgeVert4 = (abs(edgeVert1) * 2.0) + abs(edgeVert2);
+	mediump float edgeHorz3 = (-2.0 * lumaW) + lumaNWSW;
+	mediump float edgeVert3 = (-2.0 * lumaS) + lumaSWSE;
+	mediump float edgeHorz = abs(edgeHorz3) + edgeHorz4;
+	mediump float edgeVert = abs(edgeVert3) + edgeVert4;
+
+	// Balanced subpixel AA: calms distant foliage shimmer while keeping textures crisp
+	mediump float subpixNWSWNESE = lumaNWSW + lumaNESE;
+	mediump float subpixA = subpixNSWE * 2.0 + subpixNWSWNESE;
+	mediump float subpixB = (subpixA * (1.0 / 12.0)) - lumaM;
+	mediump float subpixC = saturate(abs(subpixB) * subpixRcpRange);
+	mediump float subpixD = ((-2.0 * subpixC) + 3.0) * subpixC * subpixC;
+	mediump float subpixOffset = subpixD * subpixD * 0.60;
+
+	bool horzSpan = edgeHorz >= edgeVert;
+	float lengthSign = horzSpan ? rcpFrame.y : rcpFrame.x;
+	if (!horzSpan)
+	{
+		lumaN = lumaE;
+		lumaS = lumaW;
+	}
+	mediump float gradientN = abs(lumaN - lumaM);
+	mediump float gradientS = abs(lumaS - lumaM);
+	mediump float lumaNN = lumaN + lumaM;
+	mediump float lumaSS = lumaS + lumaM;
+	bool pairN = gradientN >= gradientS;
+	mediump float gradient = max(gradientN, gradientS);
+	if (!pairN)
+	{
+		lengthSign = -lengthSign;
+		lumaNN = lumaSS;
+	}
+
+	float2 posB = uv;
+	float2 offNP;
+	if (horzSpan)
+	{
+		posB.y += lengthSign * 0.5;
+		offNP = float2(rcpFrame.x, 0.0);
+	}
+	else
+	{
+		posB.x += lengthSign * 0.5;
+		offNP = float2(0.0, rcpFrame.y);
+	}
+
+	mediump float lumaEndHalf = lumaNN * 0.5;
+	mediump float gradientScaled = gradient * 0.25;
+	mediump float lumaMM = lumaM - lumaEndHalf;
+	bool lumaMLTZero = lumaMM < 0.0;
+
+	// 5-step FXAA 3.11 edge walk (1.0, 1.5, 2.0, 4.0, 8.0) eliminates stair-stepping on long shallow edges
+	float2 posN = posB - offNP;
+	float2 posP = posB + offNP;
+	mediump float lumaEndN = copvr_luma(tex2D(s_image, posN).rgb) - lumaEndHalf;
+	mediump float lumaEndP = copvr_luma(tex2D(s_image, posP).rgb) - lumaEndHalf;
+	bool doneN = abs(lumaEndN) >= gradientScaled;
+	bool doneP = abs(lumaEndP) >= gradientScaled;
+
+	if (!doneN) posN -= offNP * 1.5;
+	if (!doneP) posP += offNP * 1.5;
+	if (!doneN || !doneP)
+	{
+		if (!doneN) lumaEndN = copvr_luma(tex2D(s_image, posN).rgb) - lumaEndHalf;
+		if (!doneP) lumaEndP = copvr_luma(tex2D(s_image, posP).rgb) - lumaEndHalf;
+		doneN = abs(lumaEndN) >= gradientScaled;
+		doneP = abs(lumaEndP) >= gradientScaled;
+		if (!doneN) posN -= offNP * 2.0;
+		if (!doneP) posP += offNP * 2.0;
+		if (!doneN || !doneP)
+		{
+			if (!doneN) lumaEndN = copvr_luma(tex2D(s_image, posN).rgb) - lumaEndHalf;
+			if (!doneP) lumaEndP = copvr_luma(tex2D(s_image, posP).rgb) - lumaEndHalf;
+			doneN = abs(lumaEndN) >= gradientScaled;
+			doneP = abs(lumaEndP) >= gradientScaled;
+			if (!doneN) posN -= offNP * 4.0;
+			if (!doneP) posP += offNP * 4.0;
+			if (!doneN || !doneP)
+			{
+				if (!doneN) lumaEndN = copvr_luma(tex2D(s_image, posN).rgb) - lumaEndHalf;
+				if (!doneP) lumaEndP = copvr_luma(tex2D(s_image, posP).rgb) - lumaEndHalf;
+				doneN = abs(lumaEndN) >= gradientScaled;
+				doneP = abs(lumaEndP) >= gradientScaled;
+				if (!doneN) posN -= offNP * 8.0;
+				if (!doneP) posP += offNP * 8.0;
+				if (!doneN || !doneP)
+				{
+					if (!doneN) lumaEndN = copvr_luma(tex2D(s_image, posN).rgb) - lumaEndHalf;
+					if (!doneP) lumaEndP = copvr_luma(tex2D(s_image, posP).rgb) - lumaEndHalf;
+				}
+			}
+		}
+	}
+
+	float dstN = horzSpan ? (uv.x - posN.x) : (uv.y - posN.y);
+	float dstP = horzSpan ? (posP.x - uv.x) : (posP.y - uv.y);
+	bool goodSpanN = (lumaEndN < 0.0) != lumaMLTZero;
+	bool goodSpanP = (lumaEndP < 0.0) != lumaMLTZero;
+	float spanLength = dstP + dstN;
+	bool directionN = dstN < dstP;
+	float dst = min(dstN, dstP);
+	bool goodSpan = directionN ? goodSpanN : goodSpanP;
+	mediump float pixelOffset = (-dst / max(spanLength, 0.0001)) + 0.5;
+	mediump float pixelOffsetGood = goodSpan ? pixelOffset : 0.0;
+	mediump float finalOffset = max(pixelOffsetGood, subpixOffset);
+
+	float2 finalUv = uv;
+	if (horzSpan) finalUv.y += finalOffset * lengthSign;
+	else          finalUv.x += finalOffset * lengthSign;
+	return tex2D(s_image, finalUv).rgb;
+}
+
+//////////////////////////////////////////////////////////////////////////////////////////
+#ifndef USE_MSAA
+Texture2D 			s_distort;
+#define	EPSDEPTH	0.001
+#else
+Texture2DMS s_distort;
+#define	EPSDEPTH	0.001
+#endif
+uniform float4 		e_barrier;	// x=norm(.8), y=depth(.1), z=clr
+uniform float4 		e_weights;	// x=norm, y=depth, z=clr
+uniform float4 		e_kernel;	// x=norm, y=depth, z=clr
+//////////////////////////////////////////////////////////////////////////////////////////
+// Pixel
+
+c2_out _main( v2p_aa_AA I )
+{
+	c2_out	res;
+	res.Color = float4(0,0,0,0);
+
+	uint iSample = uint(0);
+
+#if defined(USE_DISTORT) || defined(USE_MSAA)
+#ifdef GBUFFER_OPTIMIZATION
+	gbuffer_data gbd	= gbuffer_load_data(I.Tex0, I.HPos, iSample );
+#else
+	gbuffer_data gbd	= gbuffer_load_data(I.Tex0, iSample );
+#endif
+#endif
+
+#ifdef 	USE_DISTORT
+  	float 	depth 	= gbd.P.z;
+#ifndef USE_MSAA
+	float4 	distort	= tex2D		(s_distort, 	I.Tex0);
+#else // USE_MSAA
+	float4 	distort	= texelFetch( s_distort, int2( I.Tex0 * pos_decompression_params2.xy), int(iSample) );
+#endif // USE_MSAA
+	float2	offset	= (distort.xy-(127.0/255.0))*def_distort;  // fix newtral offset
+	float2	center	= I.Tex0 + offset;
+
+#ifdef GBUFFER_OPTIMIZATION
+	gbuffer_data gbdx	= gbuffer_load_data_offset(I.Tex0, center, I.HPos, iSample );
+#else
+	gbuffer_data gbdx	= gbuffer_load_data_offset(I.Tex0, center, iSample);
+#endif
+
+	float 	depth_x	= gbdx.P.z;
+	if ((depth_x+EPSDEPTH)<depth)	center	= I.Tex0;	// discard new sample
+#else // USE_DISTORT
+	float2	center 	= I.Tex0;
+#endif
+
+	mediump float3 img = tex2D(s_image, center).rgb;
+	if (copvr_post_aa.x > 0.5)
+		img = copvr_fxaa311(center, img, pos_decompression_params2.zw);
+	mediump float4 	bloom	= tex2D(s_bloom, center);
+
+#ifdef 	USE_DISTORT
+	if (dot(bloom.rgb, float3(1.0)) > 0.001)
+	{
+ 		float3	blurred	= bloom.rgb*def_hdr;
+		img		= lerp(img, blurred, distort.z);
+	}
+#endif
+
+ 	res.Color += combine_bloom( img, bloom );
+
+#ifdef USE_MSAA
+	float4 ptp = mul(m_P, float4(gbd.P, 1.0));
+	res.Depth = ptp.w==0?1:ptp.z/ptp.w;
+#endif
+	
+	return res;
+}

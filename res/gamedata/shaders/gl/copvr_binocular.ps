@@ -1,0 +1,14 @@
+#include "common.h"
+#include "iostructs\p_TL.h"
+
+uniform float4 screen_res;
+
+float4 _main(p_TL I)
+{
+	float2 uv = I.Tex0;
+	float2 tube = I.Color.xy;
+	float2 sampleUV = float2(0.5 + (uv.x - 0.5) * screen_res.y * screen_res.z, uv.y);
+	float valid = (uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0) ? 1.0 : 0.0;
+	float opening = 1.0 - smoothstep(0.85, 1.0, length(tube));
+	return float4(tex2D(s_base, saturate(sampleUV)).rgb * opening * valid, 1.0);
+}

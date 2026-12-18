@@ -1,0 +1,9 @@
+#include "common.h"
+#include "iostructs\p_TL.h"
+
+float4 _main(p_TL I)
+{
+	float4 s = tex2D(s_base, I.Tex0);
+	float coverage = saturate(s.a * 20.0);
+	return float4(s.rgb * I.Color.rgb, coverage * I.Color.a);
+}

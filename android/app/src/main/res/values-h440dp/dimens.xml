@@ -1,0 +1,6 @@
+<resources>
+    <dimen name="header_space">12dp</dimen>
+    <dimen name="edge">12dp</dimen>
+    <dimen name="section_gap">14dp</dimen>
+    <dimen name="preset_height">78dp</dimen>
+</resources>

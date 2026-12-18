@@ -1,0 +1,156 @@
+diff --git a/src/object_rep.cpp b/src/object_rep.cpp
+index 4d5f39b..0b94b1d 100644
+--- a/src/object_rep.cpp
++++ b/src/object_rep.cpp
+@@ -30,6 +30,24 @@
+ # define lua_setuservalue lua_setfenv
+ #endif
+ 
++#if defined(__ANDROID__) || defined(COPVR_BRIDGE_TEST)
++#define XR_LB_BRIDGE 1
++#include <atomic>
++extern "C" int xr_lb_instance(lua_State*, int, lua_CFunction, void**);
++extern "C" int xr_lb_field(lua_State*, lua_CFunction, int);
++extern "C" int xr_lb_no_finalizer(lua_State*, lua_CFunction);
++namespace {
++    std::atomic<bool> bridgeEnabled{false};
++    thread_local unsigned bridgeReads, bridgeWrites, bridgeTags, bridgeSkips;
++    inline bool bridgeActive() { return bridgeEnabled.load(std::memory_order_relaxed); }
++}
++extern "C" __attribute__((visibility("hidden"))) void xr_lb_mode(bool on, unsigned* counts)
++{
++    bridgeEnabled.store(on,std::memory_order_relaxed);
++    counts[0]=bridgeReads; counts[1]=bridgeWrites; counts[2]=bridgeTags; counts[3]=bridgeSkips;
++    bridgeReads=bridgeWrites=bridgeTags=bridgeSkips=0;
++}
++#endif
+ namespace luabind {
+ 	namespace detail {
+ 
+@@ -63,12 +81,21 @@ namespace luabind {
+ 			lua_pop(L, 1);
+ 		}
+ 
++		namespace { int get_instance_value(lua_State*); }
++
+ 		int destroy_instance(lua_State* L)
+ 		{
+ 			object_rep* instance = static_cast<object_rep*>(lua_touserdata(L, 1));
+ 
+ 			lua_pushstring(L, "__finalize");
+-			lua_gettable(L, 1);
++#if XR_LB_BRIDGE
++            if (bridgeActive() && xr_lb_no_finalizer(L,&get_instance_value)) {
++                ++bridgeSkips;
++                lua_pop(L,1);
++            } else
++#endif
++            {
++            lua_gettable(L, 1);
+ 
+ 			if(lua_isnil(L, -1))
+ 			{
+@@ -80,6 +107,7 @@ namespace luabind {
+ 				lua_call(L, 1, 0);
+ 			}
+ 
++            }
+ 			instance->~object_rep();
+ 
+ 			lua_pushnil(L);
+@@ -92,19 +120,28 @@ namespace luabind {
+ 
+ 			int set_instance_value(lua_State* L)
+ 			{
+-				lua_getuservalue(L, 1);
+-				lua_pushvalue(L, 2);
+-				lua_rawget(L, -2);
+-
+-				if(lua_isnil(L, -1) && lua_getmetatable(L, -2))
+-				{
+-					lua_pushvalue(L, 2);
+-					lua_rawget(L, -2);
+-					lua_replace(L, -3);
+-					lua_pop(L, 1);
+-				}
+-
+-				if(lua_tocfunction(L, -1) == &property_tag)
++                int property = -1;
++#if XR_LB_BRIDGE
++                if (bridgeActive()) {
++                    property=xr_lb_field(L,&property_tag,1);
++                    if (property>=0) ++bridgeWrites;
++                }
++#endif
++                if (property<0) {
++    				lua_getuservalue(L, 1);
++    				lua_pushvalue(L, 2);
++    				lua_rawget(L, -2);
++
++    				if(lua_isnil(L, -1) && lua_getmetatable(L, -2))
++    				{
++    					lua_pushvalue(L, 2);
++    					lua_rawget(L, -2);
++    					lua_replace(L, -3);
++    					lua_pop(L, 1);
++    				}
++                    property=lua_tocfunction(L,-1)==&property_tag;
++                }
++                if (property)
+ 				{
+ 					// this member is a property, extract the "set" function and call it.
+ 					lua_getupvalue(L, -1, 2);
+@@ -145,17 +182,26 @@ namespace luabind {
+ 
+ 			int get_instance_value(lua_State* L)
+ 			{
+-				lua_getuservalue(L, 1);
+-				lua_pushvalue(L, 2);
+-				lua_rawget(L, -2);
+-
+-				if(lua_isnil(L, -1) && lua_getmetatable(L, -2))
+-				{
+-					lua_pushvalue(L, 2);
+-					lua_rawget(L, -2);
+-				}
+-
+-				if(lua_tocfunction(L, -1) == &property_tag)
++                int property = -1;
++#if XR_LB_BRIDGE
++                if (bridgeActive()) {
++                    property=xr_lb_field(L,&property_tag,0);
++                    if (property>=0) ++bridgeReads;
++                }
++#endif
++                if (property<0) {
++    				lua_getuservalue(L, 1);
++    				lua_pushvalue(L, 2);
++    				lua_rawget(L, -2);
++
++    				if(lua_isnil(L, -1) && lua_getmetatable(L, -2))
++    				{
++    					lua_pushvalue(L, 2);
++    					lua_rawget(L, -2);
++    				}
++                    property=lua_tocfunction(L,-1)==&property_tag;
++                }
++                if (property)
+ 				{
+ 					// this member is a property, extract the "get" function and call it.
+ 					lua_getupvalue(L, -1, 1);
+@@ -235,7 +281,14 @@ namespace luabind {
+ 
+ 		LUABIND_API object_rep* get_instance(lua_State* L, int index)
+ 		{
+-			object_rep* result = static_cast<object_rep*>(lua_touserdata(L, index));
++#if XR_LB_BRIDGE
++            void* ptr;
++            if (bridgeActive() && xr_lb_instance(L,index,&get_instance_value,&ptr)) {
++                ++bridgeTags;
++                return static_cast<object_rep*>(ptr);
++            }
++#endif
++            object_rep* result = static_cast<object_rep*>(lua_touserdata(L, index));
+ 
+ 			if(!result || !lua_getmetatable(L, index))
+ 				return 0;

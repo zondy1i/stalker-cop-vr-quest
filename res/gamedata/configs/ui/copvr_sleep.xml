@@ -1,0 +1,44 @@
+<w>
+    <!-- Logical 1024 x 768 UI. The VR panel is widescreen even on square eye buffers. -->
+    <background x="100" y="149" width="824" height="470" stretch="1">
+        <texture>ui_inGame2_message_box</texture>
+    </background>
+    <sleep_static x="52" y="110" width="720" height="176" stretch="1">
+        <texture>ui_inGame2_sky_panorama</texture>
+    </sleep_static>
+    <static_cover x="46" y="104" width="732" height="188" stretch="1">
+        <texture>ui_inGame2_panorama_window</texture>
+    </static_cover>
+    <st_marker x="6" y="6" width="30" height="176" stretch="1">
+        <texture>ui_inGame2_marker</texture>
+    </st_marker>
+
+    <readout x="158" y="40" width="508" height="58">
+        <text font="graffiti32" align="c" vert_align="c" r="255" g="222" b="160"/>
+    </readout>
+    <less x="52" y="40" width="100" height="58" stretch="1">
+        <text font="graffiti32" align="c" vert_align="c"/>
+        <texture>ui_inGame2_Mp_bigbuttone</texture>
+    </less>
+    <more x="672" y="40" width="100" height="58" stretch="1">
+        <text font="graffiti32" align="c" vert_align="c"/>
+        <texture>ui_inGame2_Mp_bigbuttone</texture>
+    </more>
+    <!-- Transparent, full-height hit areas over the sky and the hour labels. -->
+    <hour x="52" y="110" width="30" height="212">
+        <text font="letterica25" align="c" vert_align="b" r="216" g="214" b="201"/>
+    </hour>
+    <time_track x="59" y="329" width="706" height="16" is_integer="1" step="1">
+        <options_item entry="g_sleep_time" group="sleep" depend="runtime"/>
+    </time_track>
+    <btn_sleep x="196" y="380" width="206" height="62" stretch="1">
+        <window_name>button_yes</window_name>
+        <text font="graffiti32" align="c" vert_align="c">sleep_ok_button</text>
+        <texture>ui_inGame2_Mp_bigbuttone</texture>
+    </btn_sleep>
+    <btn_cancel x="422" y="380" width="206" height="62" stretch="1">
+        <window_name>button_no</window_name>
+        <text font="graffiti32" align="c" vert_align="c">Btn_Cancel</text>
+        <texture>ui_inGame2_Mp_bigbuttone</texture>
+    </btn_cancel>
+</w>

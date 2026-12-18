@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:fillViewport="true" android:background="#141918">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <LinearLayout style="@style/Row" android:paddingHorizontal="24dp" android:paddingVertical="@dimen/header_space"
+            android:background="@drawable/header">
+            <LinearLayout style="@style/Column">
+                <TextView style="@style/Label" android:text="@string/brand" android:textSize="28sp"
+                    android:fontFamily="sans-serif-black" android:letterSpacing="0.08"/>
+                <TextView style="@style/Label" android:text="@string/subtitle" android:textColor="#F2C582"
+                    android:letterSpacing="0.16" android:textSize="13sp"/>
+            </LinearLayout>
+            <Button style="@style/Language" android:id="@+id/systemLanguage" android:text="@string/auto"/>
+            <Button style="@style/Language" android:id="@+id/russian" android:text="@string/lang_ru"/>
+            <Button style="@style/Language" android:id="@+id/english" android:text="@string/lang_en"/>
+        </LinearLayout>
+
+        <LinearLayout android:orientation="vertical" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:paddingHorizontal="24dp">
+            <TextView style="@style/Section" android:text="@string/graphics"/>
+            <LinearLayout style="@style/Row">
+                <Button style="@style/Preset" android:id="@+id/performance"/>
+                <Button style="@style/Preset" android:id="@+id/balanced" android:layout_marginStart="10dp"/>
+                <Button style="@style/Preset" android:id="@+id/quality" android:layout_marginStart="10dp"/>
+            </LinearLayout>
+
+            <TextView style="@style/Section" android:text="@string/comfort" android:layout_marginTop="@dimen/section_gap"/>
+            <LinearLayout style="@style/Row">
+                <LinearLayout style="@style/Column">
+                    <TextView style="@style/Label" android:id="@+id/rateLabel" android:text="@string/rate" android:layout_marginBottom="8dp"/>
+                    <LinearLayout style="@style/Row">
+                        <Button style="@style/Control" android:id="@+id/hz72"/>
+                        <Button style="@style/Control" android:id="@+id/hz90" android:layout_marginStart="4dp"/>
+                    </LinearLayout>
+                </LinearLayout>
+                <LinearLayout style="@style/Column" android:layout_marginStart="18dp">
+                    <TextView style="@style/Label" android:id="@+id/turnLabel" android:text="@string/turn" android:layout_marginBottom="8dp"/>
+                    <LinearLayout style="@style/Row">
+                        <Button style="@style/Control" android:id="@+id/snap" android:text="@string/snap"/>
+                        <Button style="@style/Control" android:id="@+id/smooth" android:text="@string/smooth" android:layout_marginStart="4dp"/>
+                    </LinearLayout>
+                </LinearLayout>
+                <LinearLayout style="@style/Column" android:layout_marginStart="18dp">
+                    <TextView style="@style/Label" android:id="@+id/warpLabel" android:text="@string/warp" android:layout_marginBottom="8dp"/>
+                    <LinearLayout style="@style/Row">
+                        <Button style="@style/Control" android:id="@+id/warpOff" android:text="@string/off"/>
+                        <Button style="@style/Control" android:id="@+id/warpOn" android:text="@string/on" android:layout_marginStart="4dp"/>
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <Space android:layout_width="match_parent" android:layout_height="@dimen/edge" android:layout_weight="1"/>
+        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#39413B"/>
+        <LinearLayout style="@style/Row" android:paddingHorizontal="24dp" android:paddingTop="@dimen/edge">
+            <LinearLayout style="@style/Column" android:layout_marginEnd="8dp">
+                <TextView style="@style/Label" android:id="@+id/status" android:textSize="15sp"/>
+                <TextView style="@style/Body" android:id="@+id/path" android:textSize="13sp"
+                    android:maxLines="1" android:ellipsize="middle" android:layout_marginTop="2dp"/>
+            </LinearLayout>
+            <Button style="@style/Action" android:text="@string/guide" android:id="@+id/guide"/>
+            <Button style="@style/Action" android:text="@string/folder" android:id="@+id/folder" android:layout_marginStart="7dp"/>
+            <Button style="@style/Primary" android:id="@+id/launch" android:layout_marginStart="12dp"/>
+        </LinearLayout>
+        <LinearLayout style="@style/Row" android:paddingStart="24dp" android:paddingEnd="14dp">
+            <TextView style="@style/Label" android:text="@string/author" android:textSize="14sp" android:textColor="#B9C4BB"/>
+            <Button style="@style/AuthorLink" android:id="@+id/github" android:text="@string/github"/>
+            <Button style="@style/AuthorLink" android:id="@+id/telegram" android:text="@string/telegram"/>
+            <Space android:layout_width="0dp" android:layout_weight="1" android:layout_height="1dp"/>
+            <Button style="@style/AuthorLink" android:id="@+id/issues" android:text="@string/issues"/>
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

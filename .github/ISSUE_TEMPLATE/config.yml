@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Community Discord
+    url: https://discord.gg/52fakfHnxc
+    about: Join the discussion and coordinate testing. Please file bugs here on GitHub.

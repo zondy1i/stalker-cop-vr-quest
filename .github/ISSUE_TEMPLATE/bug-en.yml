@@ -1,0 +1,57 @@
+name: Report a bug · English
+description: Crashes, FPS drops, visuals, VR controls, gameplay or setup problems.
+labels:
+- bug
+body:
+- type: markdown
+  attributes:
+    value: Thanks for testing! Use a short title, e.g. **PDA strap flickers while sprinting on
+      Zaton**. Please [search existing issues](https://github.com/zondy1i/stalker-cop-vr-quest/issues?q=is%3Aissue)
+      first and report one bug at a time.
+- type: input
+  id: build
+  attributes:
+    label: Build and headset
+    description: APK name or release version and your Quest model.
+    placeholder: Alpha 1, Quest 3S
+  validations:
+    required: true
+- type: dropdown
+  id: area
+  attributes:
+    label: Where is the problem?
+    options:
+    - Install or launch
+    - Crash or freeze
+    - FPS or stutter
+    - Graphics or ASW
+    - Comfort, controls or equipment
+    - Quests, saves or gameplay
+    - Other
+  validations:
+    required: true
+- type: textarea
+  id: reproduce
+  attributes:
+    label: What happened and how can I reproduce it?
+    description: Include the location, what you did, the result, what you expected and how often
+      it happens. A single occurrence is worth reporting too.
+    placeholder: On the deck of the Skadovsk, I raised my PDA and started walking forward…
+  validations:
+    required: true
+- type: input
+  id: graphics
+  attributes:
+    label: Graphics and performance
+    description: Preset, refresh rate, ASW on or off, and FPS if measured.
+    placeholder: Balanced, 72 Hz, ASW on, 35 FPS
+  validations:
+    required: false
+- type: textarea
+  id: evidence
+  attributes:
+    label: Screenshot or short video
+    description: Drag files here if possible. If the artifact only appears in the headset, describe
+      how it looks and which movement triggers it. Please leave out personal information.
+  validations:
+    required: false

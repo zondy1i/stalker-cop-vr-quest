@@ -1,0 +1,40 @@
+#include "common.h"
+#include "iostructs\p_TL.h"
+
+uniform sampler2D s_reticle;
+uniform float4 screen_res;
+
+float4 _main(p_TL I)
+{
+	float2 uv = I.Tex0;
+	float2 tube = I.Color.xy;
+	float radius = length(tube);
+	float opening = 1.0 - smoothstep(0.98, 1.02, radius);
+	float2 sampleUV = float2(0.5 + (uv.x - 0.5) * screen_res.y * screen_res.z, uv.y);
+	float valid = (uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0) ? 1.0 : 0.0;
+	float3 scene = tex2D(s_base, saturate(sampleUV)).rgb;
+	float2 reticleUV = float2(0.5, 0.5) + float2(tube.x * 0.36, -tube.y * 0.46);
+	// LOD 0 encodes +/-12 source texels of signed distance. Project it
+	// into screen pixels before filtering so a thin contour keeps a core.
+	float2 dx = dFdx(reticleUV) * 1024.0;
+	float2 dy = dFdy(reticleUV) * 1024.0;
+	float footprint = sqrt(max(0.015625, 0.5 * (dot(dx, dx) + dot(dy, dy))));
+	float4 field = textureLod(s_reticle, saturate(reticleUV), 0.0);
+	// Bound the filter footprint while fading to the area representation.
+	// Completely empty texels must stay outside the AA band at every scale.
+	float distancePx = (field.a * 24.0 - 12.0) / min(footprint, 10.0);
+	float centre = 1.0 - smoothstep(0.09, 0.24, radius);
+	float spread = max(0.0, lerp(0.26, 0.54, centre) - 0.68 / footprint);
+	float coverage = smoothstep(-0.63, 0.63, distancePx + spread);
+	float3 ink = field.rgb;
+	// At very small sizes the signed range runs out. Keep the area
+	// mip chain for that limit so empty texels cannot darken the lens.
+	float distant = smoothstep(10.0, 20.0, footprint);
+	if (distant > 0.0) {
+		float4 area = textureLod(s_reticle, saturate(reticleUV), log2(footprint) - 0.5);
+		coverage = lerp(coverage, area.a * (2.0 - area.a), distant);
+		ink = lerp(ink, area.rgb, distant);
+	}
+	float3 colour = lerp(scene, ink, coverage);
+	return float4(colour * opening * valid, 1.0);
+}

@@ -1,0 +1,88 @@
+#include "common.h"
+#include "sload.h"
+
+#define	USE_4_DETAIL
+
+#if defined(USE_TDETAIL) && defined(USE_4_DETAIL)
+#	define	USE_4_BUMP
+#endif
+
+#ifdef USE_4_BUMP
+#include "iostructs\p_bumped.h"
+f_deffer 	_main	( p_bumped I 	)
+#else
+#include "iostructs\p_flat.h"
+f_deffer 	_main	( p_flat I 		)
+#endif
+{
+	f_deffer	O;
+
+ 	// diffuse
+	mediump float4 D		= tbase		(I.tcdh);			// IN:  rgb.a
+# ifdef USE_R2_STATIC_SUN
+	mediump float4 L 	= tex2D		(s_lmap, I.tcdh);
+# endif
+
+	mediump float	G	= def_gloss	;
+
+# ifdef	USE_TDETAIL
+ # ifdef USE_4_DETAIL
+	mediump float4	mask_t= tex2D		(s_mask, I.tcdh);
+	mediump float 	mag	= max(dot(mask_t, float4(1.0)), 0.0001);
+			mask_t= mask_t/mag	;
+
+	// Precompute explicit gradients so masked detail fetches stay 100% mipmap-exact while skipping zero-weight layers
+	float2	ddxBump = dFdx(I.tcdbump);
+	float2	ddyBump = dFdy(I.tcdbump);
+	mediump float4	dt	= float4(0.0);
+	if (mask_t.r > 0.004) dt += textureGrad(s_dt_r, I.tcdbump, ddxBump, ddyBump) * mask_t.r;
+	if (mask_t.g > 0.004) dt += textureGrad(s_dt_g, I.tcdbump, ddxBump, ddyBump) * mask_t.g;
+	if (mask_t.b > 0.004) dt += textureGrad(s_dt_b, I.tcdbump, ddxBump, ddyBump) * mask_t.b;
+	if (mask_t.a > 0.004) dt += textureGrad(s_dt_a, I.tcdbump, ddxBump, ddyBump) * mask_t.a;
+		D.rgb	= 2.0*D.rgb*dt.rgb	 ;
+
+  # ifdef USE_4_BUMP
+	mediump float3	mixN	= float3(0.0);
+	mediump float	mixG	= 0.0;
+	if (mask_t.r > 0.004) { mediump float4 n_Rt = textureGrad(s_dn_r, I.tcdbump, ddxBump, ddyBump).wzyx; mixN += (n_Rt.xyz - 0.5) * mask_t.r; mixG += n_Rt.w * mask_t.r; }
+	if (mask_t.g > 0.004) { mediump float4 n_Gt = textureGrad(s_dn_g, I.tcdbump, ddxBump, ddyBump).wzyx; mixN += (n_Gt.xyz - 0.5) * mask_t.g; mixG += n_Gt.w * mask_t.g; }
+	if (mask_t.b > 0.004) { mediump float4 n_Bt = textureGrad(s_dn_b, I.tcdbump, ddxBump, ddyBump).wzyx; mixN += (n_Bt.xyz - 0.5) * mask_t.b; mixG += n_Bt.w * mask_t.b; }
+	if (mask_t.a > 0.004) { mediump float4 n_At = textureGrad(s_dn_a, I.tcdbump, ddxBump, ddyBump).wzyx; mixN += (n_At.xyz - 0.5) * mask_t.a; mixG += n_At.w * mask_t.a; }
+
+	mediump float	mipFade = saturate(max(max(abs(ddxBump.x), abs(ddxBump.y)), max(abs(ddyBump.x), abs(ddyBump.y))) * 96.0);
+			mixN.z	*=	lerp(0.5, 1.0, mipFade);
+	mediump float3	N		= 	mul     	(float3x3(I.M1, I.M2, I.M3), mixN.xyz);
+
+	 	 	G 		= 	mixG;
+  # else
+	mediump float3	N 	= I.N.xyz	;
+  # endif
+
+ # else
+	D.rgb	= 2.0*D.rgb*tex2D	(s_detail, I.tcdbump).rgb;
+ # endif
+# else
+	mediump float3	N 	= I.N.xyz	;
+# endif
+
+	// hemi, sun, material
+	float 	ms	= xmaterial	;
+# ifdef USE_R2_STATIC_SUN
+		 	ms 	= L.w		;
+# endif
+
+  // 2. Standart output + Specular AA on terrain
+  mediump float3	Nn = normalize(N);
+  mediump float3	dndu = dFdx(Nn);
+  mediump float3	dndv = dFdy(Nn);
+  mediump float		specVar = dot(dndu, dndu) + dot(dndv, dndv);
+  G *= 1.0 / (1.0 + specVar * 3.0);
+
+  float4     Ne = float4	(Nn, 										D.w			);
+  O				= pack_gbuffer( 
+								Ne,	// hemi
+								float4 	(I.position.xyz + Ne.xyz*def_virtualh/2.0, 	ms			),	//
+								float4	(D.x,	D.y,	D.z,						G			) );	// OUT: rgb.gloss
+
+  return O;
+}

@@ -1,0 +1,64 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="1440" height="370" viewBox="0 0 1440 370" role="img" aria-labelledby="name">
+<title id="name">S.T.A.L.K.E.R. Call of Pripyat VR · Standalone on Meta Quest</title>
+<defs>
+ <linearGradient id="sky" x2="0" y2="1">
+  <stop stop-color="#293936"/><stop offset=".45" stop-color="#928e65"/><stop offset=".76" stop-color="#e4ab58"/><stop offset="1" stop-color="#564b34"/>
+ </linearGradient>
+ <linearGradient id="veil">
+  <stop stop-color="#101817"/><stop offset=".29" stop-color="#101917" stop-opacity=".95"/><stop offset=".59" stop-color="#101917" stop-opacity=".52"/><stop offset=".8" stop-color="#121c1b" stop-opacity="0"/>
+ </linearGradient>
+ <radialGradient id="light"><stop stop-color="#ffcd75"/><stop offset="1" stop-color="#ffcb64" stop-opacity="0"/></radialGradient>
+ <path id="pine" d="M0 0l-4 23 3-2-8 15 5-2-9 13 6-1-3 6 6-2-13 18 10-3-7 12 6-2-12 15 16-5 3 19h3l1-20 16 6-9-13 6 1-8-10 8 1-12-17 8 1-6-8 5 1-10-15 6 2-7-13 2 1z"/>
+ <g id="tower" stroke="currentColor" fill="none" stroke-linejoin="round">
+  <path stroke-width="4" d="M-43 303L-9 105 -9 63 0 0 9 63 9 105 43 303M-67 106L-10 86H10L67 106ZM-53 65L-6 44H6L53 65ZM-32 31L0 14 32 31Z"/>
+  <path stroke-width="2.1" d="M-39 285L33 243 -27 205 20 169 -15 139 9 106 -9 85 9 65 -6 44 4 31 -2 14M39 285L-33 243 27 205 -20 169 15 139 -9 106 9 85 -9 65 6 44 -4 31 2 14M-34 243H34 M-27 205H27M-21 169H21M-15 139H15M-26 105l14-17M26 105L12 88M-23 65l15-19M23 65L8 46"/>
+  <path stroke-width="4" stroke-dasharray="2 1" d="M-64 107v16M64 107v16M-51 66v13M51 66v13M-31 31v12M31 31v12"/>
+ </g>
+</defs>
+<path fill="url(#sky)" d="M0 0h1440v370H0z"/>
+<ellipse cx="1067" cy="175" rx="325" ry="250" fill="url(#light)"/>
+<circle cx="1067" cy="168" r="85" fill="#ffda8b"/>
+<path fill="#46524a" opacity=".64" d="M296 0h762l-71 17-92 4-39 18-99 4-69 27-223 6zM1440 22l-58 12-91 4-65 25-97 13 107-1 16-8 120-6 68 13z"/>
+<path fill="#bba36e" opacity=".6" d="M765 150l87-11 38 3 107-6 69 9 120-1-98 8-66-3-69 8zM993 194l144-11 65 3 210-5-47 15-148 6-73-7z"/>
+<path fill="#7f805a" d="M546 259l89-31 87-10 135 16 49-13 119 26 147-21 57 3 103-23 108-2v145H546z"/>
+<path fill="#565d48" d="M880 276v-46h17v-18h22v13h11v-43h5v44h8v-58h6v58h21v-13h12v-8h32v9h7v23h30v25h-63zM946 168l-2-5 6-5 6 1 11-5 26 5-23 3-6 4z"/>
+<path fill="#4a5542" d="M0 266l657-43 147 32 83-6 94-7 48 10 110 3 52-4 80-19 169-2v140H0z"/>
+<g color="#343f35" transform="translate(833 144) scale(.43)"><use xlink:href="#tower"/></g>
+<g color="#1b2926" transform="translate(1206 22)"><use xlink:href="#tower"/></g>
+<g fill="none" stroke="#1b2926" stroke-width="1.7">
+ <path d="M1142 145Q1006 231 805 197Q653 164 602 100M1270 145Q1386 176 1500 94M1155 101Q973 225 811 178Q629 127 576 55M1257 101Q1362 137 1490 20M1175 65Q947 215 820 162Q643 97 587 41M1237 65Q1360 109 1495-31"/>
+</g>
+<path fill="#24332c" d="M0 263l566-36 192 38 97-13 199 36 139-22 98-5 149-46v155H0z"/>
+<path fill="#776e46" d="M771 280l292 22 147-22-87 30-90 2-16 7-175-20z"/>
+<path fill="#182420" d="M0 255l468-26 284 47 89 12 122 39 75 5 64-14 147-59 191-22v133H0z"/>
+<g fill="#13211e">
+ <use xlink:href="#pine" transform="translate(711 203) scale(0.75)"/>
+ <use xlink:href="#pine" transform="translate(731 184) scale(1.04)"/>
+ <use xlink:href="#pine" transform="translate(747 242) scale(0.38)"/>
+ <use xlink:href="#pine" transform="translate(764 228) scale(0.64)"/>
+ <use xlink:href="#pine" transform="translate(800 237) scale(0.57)"/>
+ <use xlink:href="#pine" transform="translate(863 258) scale(0.44)"/>
+ <use xlink:href="#pine" transform="translate(1214 255) scale(0.47)"/>
+ <use xlink:href="#pine" transform="translate(1243 201) scale(1.00)"/>
+ <use xlink:href="#pine" transform="translate(1274 152) scale(1.28)"/>
+ <use xlink:href="#pine" transform="translate(1311 218) scale(0.70)"/>
+ <use xlink:href="#pine" transform="translate(1324 123) scale(1.68)"/>
+ <use xlink:href="#pine" transform="translate(1355 161) scale(1.40)"/>
+ <use xlink:href="#pine" transform="translate(1380 74) scale(2.35)"/>
+ <use xlink:href="#pine" transform="translate(1420 29) scale(2.85)"/>
+ <use xlink:href="#pine" transform="translate(1440 173) scale(1.54)"/>
+</g>
+<path fill="#101a18" d="M0 308L632 255 855 305 1055 358 1246 291 1440 266V370H0z"/>
+<path stroke="#101a18" stroke-width="2" d="M845 315l6 -21M1255 318l3 -11M1379 291l-4 -11M1239 321l0 -6M876 322l1 -5M913 330l6 -13M1124 345l2 -24M1325 303l-3 -22M1400 287l2 -11M1199 329l2 -15M875 322l-8 -16M1427 281l-7 -3M1186 332l8 -9M874 321l3 -19M1194 330l-2 -5M1287 311l-2 -7M1170 335l0 -23M1019 352l8 -25M1385 290l-1 -25M1239 321l6 -13M1432 280l-3 -16M1023 353l0 -11M1025 353l-6 -5M1408 285l2 -16M1066 357l4 -5M1313 305l6 -13M1400 287l1 -13M1261 316l9 -5M904 328l9 -6M906 328l7 -25M889 325l7 -10M850 316l4 -23M1374 293l-8 -24M1150 340l1 -12M1014 351l4 -3M870 321l3 -8M851 317l-5 -16M1101 350l6 -10M902 327l-6 -7M971 342l-8 -18M963 340l7 -16M1025 353l-8 -6M1002 348l-3 -7M853 317l3 -8M1092 352l5 -24M1013 351l-1 -23M1431 281l6 -15M1188 332l-7 -2M1351 297l-4 -21M1304 307l3 -10M1266 315l3 -22M1297 309l-3 -24M1414 284l-7 -14M1313 305l6 -3M1193 331l-2 -11M1094 351l2 -22M890 325l1 -21M1077 355l-1 -18M1103 349l-8 -22M1166 336l-9 -3M881 323l0 -23M896 326l-6 -18M1110 348l5 -9M1266 315l-8 -17M1129 344l0 -23M1063 358l6 -16M865 320l7 -7M1275 313l1 -11M1378 292l3 -16M981 344l1 -8M1444 278l3 -6M1398 287l-4 -8M1046 358l1 -6M1210 327l-1 -7M1185 332l-3 -22M1091 352l-6 -24M1274 314l-5 -18M973 342l6 -9M914 330l9 -20M1024 353l3 -8M1207 328l-7 -11M1119 346l-9 -25M1344 299l-8 -6M1139 342l-7 -6M943 336l-1 -10M1414 284l9 -17M1321 304l-7 -26M1220 325l7 -13M1083 354l9 -12M1061 358l-3 -14"/>
+<path fill="url(#veil)" d="M0 0h1440v370H0z"/>
+<g fill="#eabb70" font-family="monospace" font-size="21" font-weight="bold" letter-spacing="3">
+ <path d="M57 54h9L56 74h-9zm15 0h9L71 74h-9zm15 0h9L86 74h-9z"/>
+ <text x="113" y="72">META QUEST  /  STANDALONE</text>
+</g>
+<g font-family="Arial, Helvetica, sans-serif" font-weight="900">
+ <text x="45" y="184" font-size="90" textLength="671" lengthAdjust="spacingAndGlyphs" fill="#f3f0e2" letter-spacing="3">S.T.A.L.K.E.R.</text>
+ <text x="50" y="247" font-size="45" textLength="616" lengthAdjust="spacingAndGlyphs" letter-spacing="5" fill="#f3f0e2">CALL OF PRIPYAT<tspan dx="22" fill="#f4b65d">VR</tspan></text>
+</g>
+<path stroke="#677062" stroke-width="1" d="M52 281H655"/>
+<text font-family="monospace" x="53" y="323" font-size="21" letter-spacing="4" fill="#c4ccbb">OPENXR   /   ALPHA 01</text>
+</svg>

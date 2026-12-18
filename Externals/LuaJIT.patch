@@ -1,0 +1,756 @@
+diff --git a/src/lj_api.c b/src/lj_api.c
+index 3ed1db1..929dd19 100644
+--- a/src/lj_api.c
++++ b/src/lj_api.c
+@@ -50,6 +50,24 @@ static inline uint64_t get_high_resolution_time(void)
+ }
+ #endif
+ 
++#if defined(__ANDROID__) || defined(COPVR_PIPELINE_TEST)
++extern int copvr_gc_work_until(lua_State *, uint64_t, uint64_t (*)(void));
++int copvr_gc_prework(lua_State *L, int us)
++{
++  uint64_t ticks;
++  if (!L || us <= 0 || us > 10000) return -1;
++#if LJ_TARGET_WINDOWS
++  LARGE_INTEGER freq;
++  QueryPerformanceFrequency(&freq);
++  ticks = (uint64_t)us * (uint64_t)freq.QuadPart / 1000000u;
++#else
++  ticks = (uint64_t)us * 1000u;
++#endif
++  return copvr_gc_work_until(L, get_high_resolution_time()+ticks,
++                             get_high_resolution_time);
++}
++#endif
++
+ static int gc_step_timeout(lua_State *L, uint32_t timeout_usec)
+ {
+ #if LJ_TARGET_WINDOWS || LJ_TARGET_POSIX
+@@ -60,7 +78,11 @@ static int gc_step_timeout(lua_State *L, uint32_t timeout_usec)
+ 
+   timeout += time_current;
+   while (time_current < timeout) {
++#if LJ_TARGET_POSIX
++    if (lj_gc_step_budget(L, timeout, get_high_resolution_time) > 0) {
++#else
+     if (lj_gc_step(L) > 0) {
++#endif
+       res = 1;
+       break;
+     }
+@@ -649,6 +671,90 @@ LUA_API lua_CFunction lua_tocfunction(lua_State *L, int idx)
+   return NULL;
+ }
+ 
++#if defined(__ANDROID__) || defined(COPVR_BRIDGE_TEST)
++/* Private bridge for luabind. No persistent TValue, object or negative cache.
++** When a getter runs it must see the exact original C stack and GC roots. */
++#if defined(__GNUC__)
++#define XR_LB_INTERNAL __attribute__((visibility("hidden")))
++#else
++#define XR_LB_INTERNAL
++#endif
++static int xr_lb_is(cTValue *o, lua_CFunction fn)
++{
++  if (o && tvisfunc(o)) {
++    BCOp op = bc_op(*mref(funcV(o)->c.pc, BCIns));
++    return (op == BC_FUNCC || op == BC_FUNCCW) && funcV(o)->c.f == fn;
++  }
++  return 0;
++}
++
++/* Return -1 for the ordinary API path. The setter folds the metatable
++** fallback back onto the raw result slot, just like lua_replace/pop. */
++XR_LB_INTERNAL int xr_lb_field(lua_State *L, lua_CFunction property, int setter)
++{
++  GCtab *env, *mt;
++  GCstr *key;
++  cTValue *v;
++  TValue *p = L->top;
++  if (p-L->base != 2+setter || !tvisudata(L->base) ||
++      !tvisstr(L->base+1) || tvref(L->maxstack)-p <= 4) return -1;
++  key = strV(L->base+1);
++  env = tabref(udataV(L->base)->env);
++  if (!env) return -1;
++  settabV(L, p, env);
++  p++;
++  v = lj_tab_getstr(env, key);
++  if ((!v || tvisnil(v)) && (mt = tabref(env->metatable)) != NULL) {
++    if (!setter) {
++      setnilV(p);
++      p++;
++      settabV(L, p, mt);
++      p++;
++    }
++    v = lj_tab_getstr(mt, key);
++  }
++  if (v) { copyTV(L, p, v); } else { setnilV(p); }
++  L->top = p+1;
++  return xr_lb_is(v, property);
++}
++
++/* Never bypass a custom __index, a property (even one returning nil),
++** a false value, or a call observable through debug hooks. */
++XR_LB_INTERNAL int xr_lb_no_finalizer(lua_State *L, lua_CFunction indexfn)
++{
++  GCtab *env, *mt;
++  GCstr *key;
++  cTValue *v;
++  if (L->top-L->base != 2 || !tvisudata(L->base) || !tvisstr(L->base+1) ||
++      (G(L)->hookmask & HOOK_EVENTMASK) ||
++      !xr_lb_is(lj_meta_lookup(L,L->base,MM_index),indexfn)) return 0;
++  key = strV(L->base+1);
++  env = tabref(udataV(L->base)->env);
++  if (!env) return 0;
++  v = lj_tab_getstr(env,key);
++  if (v && !tvisnil(v)) return 0;
++  mt = tabref(env->metatable);
++  if (!mt) return 1;
++  v = lj_tab_getstr(mt,key);
++  return !v || tvisnil(v);
++}
++
++XR_LB_INTERNAL int xr_lb_instance(lua_State *L, int idx, lua_CFunction tag, void **out)
++{
++  cTValue *v = index2adr(L,idx);
++  GCtab *mt;
++  if (tvislightud(v)) return 0;
++  *out = NULL;
++  if (tvisudata(v)) {
++    mt = tabref(udataV(v)->metatable);
++    if (mt && xr_lb_is(lj_tab_getint(mt,1),tag)) *out = uddata(udataV(v));
++  }
++  return 1;
++}
++#undef XR_LB_INTERNAL
++#endif
++
++
+ LUA_API void *lua_touserdata(lua_State *L, int idx)
+ {
+   cTValue *o = index2adr(L, idx);
+diff --git a/src/lj_gc.c b/src/lj_gc.c
+index 5c3e0e8..46e5696 100644
+--- a/src/lj_gc.c
++++ b/src/lj_gc.c
+@@ -105,6 +105,8 @@ static void gc_mark_start(global_State *g)
+   setgcrefnull(g->gc.gray);
+   setgcrefnull(g->gc.grayagain);
+   setgcrefnull(g->gc.weak);
++  g->gc.udplanstate = 0;
++  g->gc.udplancount = 0;
+   gc_markobj(g, mainthread(g));
+   gc_markobj(g, tabref(mainthread(g)->env));
+   gc_marktv(g, &g->registrytv);
+@@ -125,10 +127,57 @@ static void gc_mark_uv(global_State *g)
+ }
+ 
+ /* Mark userdata in mmudata list. */
++#if defined(__ANDROID__)
++extern unsigned xray_lua_gc_prefetch_l1(void) __attribute__((weak));
++extern void xray_lua_gc_prefetch_stats(unsigned phase,unsigned l1,uint64_t entries) __attribute__((weak));
++#endif
++static unsigned gc_prefetch_l1(void)
++{
++#if defined(__ANDROID__)
++  if(xray_lua_gc_prefetch_l1)return xray_lua_gc_prefetch_l1();
++#endif
++  return 1;
++}
++static void gc_prefetch_stats(unsigned phase,unsigned l1,uint64_t entries)
++{
++#if defined(__ANDROID__)
++  if(xray_lua_gc_prefetch_stats)xray_lua_gc_prefetch_stats(phase,l1,entries);
++#else
++  UNUSED(phase);UNUSED(l1);UNUSED(entries);
++#endif
++}
+ static void gc_mark_mmudata(global_State *g)
+ {
+   GCobj *root = gcref(g->gc.mmudata);
+   GCobj *u = root;
++  if (root && g->gc.udplanstate == 4) {
++    GCRef *plan = mref(g->gc.udplan, GCRef);
++    MSize i, count = g->gc.udplancount;
++    const unsigned prefetch_l1=gc_prefetch_l1();
++    /* Existing pending finalizers and the newly allocated prefix precede the
++    ** compacted snapshot entries. Keep exactly the circular-list mark order. */
++    u = gcnext(root);
++    while (u != gcref(g->gc.udplanhead)) {
++      makewhite(g, u);
++      gc_mark(g, u);
++      lj_assertG(u != root, "missing userdata finalizer plan head");
++      u = gcnext(u);
++    }
++    for (i = 0; i < count; i++) {
++#if defined(__GNUC__) || defined(__clang__)
++      if (i+8 < count) {
++        if(prefetch_l1)__builtin_prefetch(gcref(plan[i+8]),0,3);
++        else __builtin_prefetch(gcref(plan[i+8]),0,1);
++      }
++#endif
++      u = gcref(plan[i]);
++      makewhite(g, u);
++      gc_mark(g, u);
++    }
++    g->gc.udplanstate = 0;
++    gc_prefetch_stats(1,prefetch_l1,count);
++    return;
++  }
+   if (u) {
+     do {
+       u = gcnext(u);
+@@ -138,20 +187,58 @@ static void gc_mark_mmudata(global_State *g)
+   }
+ }
+ 
+-/* Separate userdata objects to be finalized to mmudata list. */
+-size_t lj_gc_separateudata(global_State *g, int all)
++/* Prepare only addresses, never reachability or finalizer decisions. Existing
++** userdata links cannot change during marking: allocations prepend the list,
++** and unlinking starts in atomic/sweep. Bounded chunks move the dependent
++** pointer walk out of atomic; a dense plan permits cache prefetch there.
++** Limit scratch storage to 8 MiB (GC64), and retain the original walk on overflow. */
++static int gc_prepare_udplan(lua_State *L)
++{
++  global_State *g = G(L);
++  MSize n = 0;
++  if (g->gc.udplanstate == 0) {
++    setgcrefr(g->gc.udplanhead, mainthread(g)->nextgc);
++    setgcrefr(g->gc.udplannext, g->gc.udplanhead);
++    g->gc.udplancount = 0;
++    g->gc.udplanstate = 1;
++  }
++  while (gcref(g->gc.udplannext) && n++ < 256) {
++    GCRef *plan;
++    GCobj *o = gcref(g->gc.udplannext);
++    if (g->gc.udplancount == g->gc.udplancap) {
++      MSize oldcap = g->gc.udplancap;
++      MSize cap = oldcap ? oldcap*2 : 4096;
++      if (cap > 1048576) {
++        g->gc.udplanstate = 3;
++        return 1;
++      }
++      plan = (GCRef *)lj_mem_realloc(L, mref(g->gc.udplan, GCRef),
++                                    oldcap*sizeof(GCRef), cap*sizeof(GCRef));
++      setmref(g->gc.udplan, plan);
++      g->gc.udplancap = cap;
++    }
++    plan = mref(g->gc.udplan, GCRef);
++    setgcref(plan[g->gc.udplancount++], o);
++    setgcrefr(g->gc.udplannext, o->gch.nextgc);
++  }
++  if (!gcref(g->gc.udplannext)) {
++    g->gc.udplanstate = 2;
++    return 1;
++  }
++  return 0;
++}
++
++/* Process exactly one list entry, retaining the original finalizer order. */
++static GCRef *gc_separate_one(global_State *g, GCRef *p, GCobj *o,
++                             int all, size_t *m)
+ {
+-  size_t m = 0;
+-  GCRef *p = &mainthread(g)->nextgc;
+-  GCobj *o;
+-  while ((o = gcref(*p)) != NULL) {
+     if (!(iswhite(o) || all) || isfinalized(gco2ud(o))) {
+       p = &o->gch.nextgc;  /* Nothing to do. */
+     } else if (!lj_meta_fastg(g, tabref(gco2ud(o)->metatable), MM_gc)) {
+       markfinalized(o);  /* Done, as there's no __gc metamethod. */
+       p = &o->gch.nextgc;
+     } else {  /* Otherwise move userdata to be finalized to mmudata list. */
+-      m += sizeudata(gco2ud(o));
++      *m += sizeudata(gco2ud(o));
+       markfinalized(o);
+       *p = o->gch.nextgc;
+       if (gcref(g->gc.mmudata)) {  /* Link to end of mmudata list. */
+@@ -164,7 +251,50 @@ size_t lj_gc_separateudata(global_State *g, int all)
+ 	setgcref(g->gc.mmudata, o);
+       }
+     }
++  return p;
++}
++
++/* Separate userdata objects to be finalized to mmudata list. */
++size_t lj_gc_separateudata(global_State *g, int all)
++{
++  size_t m = 0;
++  GCRef *p = &mainthread(g)->nextgc;
++  GCobj *o;
++  if (!all && g->gc.udplanstate == 2) {
++    GCRef *plan = mref(g->gc.udplan, GCRef);
++    MSize i, count = g->gc.udplancount, selected = 0;
++    const unsigned prefetch_l1=gc_prefetch_l1();
++    /* Allocations since the snapshot form a new prefix. Visit it first. */
++    while ((o = gcref(*p)) != gcref(g->gc.udplanhead) && o != NULL)
++      p = gc_separate_one(g, p, o, 0, &m);
++    for (i = 0; i < count; i++) {
++#if defined(__GNUC__) || defined(__clang__)
++      if (i+8 < count) {
++        if(prefetch_l1)__builtin_prefetch(gcref(plan[i+8]),0,3);
++        else __builtin_prefetch(gcref(plan[i+8]),0,1);
++      }
++#endif
++      o = gcref(plan[i]);
++      lj_assertG(gcref(*p) == o, "userdata traversal plan changed");
++      {
++        GCRef *nextp = gc_separate_one(g, p, o, 0, &m);
++        if (nextp == p) setgcref(plan[selected++], o);
++        p = nextp;
++      }
++    }
++    if (selected) {
++      g->gc.udplancount = selected;
++      setgcrefr(g->gc.udplanhead, plan[0]);
++      g->gc.udplanstate = 4;
++      gc_prefetch_stats(0,prefetch_l1,count);
++      return m;
++    }
++    gc_prefetch_stats(0,prefetch_l1,count);
++  } else {
++    while ((o = gcref(*p)) != NULL)
++      p = gc_separate_one(g, p, o, all, &m);
+   }
++  g->gc.udplanstate = 0;
+   return m;
+ }
+ 
+@@ -598,6 +728,9 @@ void lj_gc_finalize_cdata(lua_State *L)
+ void lj_gc_freeall(global_State *g)
+ {
+   MSize i, strmask;
++  lj_mem_freevec(g, mref(g->gc.udplan, GCRef), g->gc.udplancap, GCRef);
++  setmref(g->gc.udplan, NULL);
++  g->gc.udplancap = 0;
+   /* Free everything, except super-fixed objects (the main thread). */
+   g->gc.currentwhite = LJ_GC_WHITES | LJ_GC_SFIXED;
+   gc_fullsweep(g, &g->gc.root);
+@@ -608,13 +741,84 @@ void lj_gc_freeall(global_State *g)
+ 
+ /* -- Collector ----------------------------------------------------------- */
+ 
++/* Atomic-only alternative for the complete traversal plan. gc_mark on a
++** userdata immediately marks the userdata and queues only its two tables.
++** The tables' contents (including any other userdata) aren't traversed until
++** gc_propagate_gray, after the last selection. Thus selection of every later
++** userdata and the order of the gray list are identical. Never use this for
++** lua_close, overflow, or a pre-existing circular finalizer queue. */
++#if defined(__ANDROID__) || defined(COPVR_GC_TEST)
++#if defined(__ANDROID__)
++extern unsigned xray_lua_gc_onepass(void) __attribute__((weak));
++#else
++extern unsigned xray_lua_gc_onepass(void);
++#endif
++static GCRef *gc_select_mark_one(global_State *g, GCRef *p, GCobj *o, size_t *m)
++{
++  GCRef *next = gc_separate_one(g, p, o, 0, m);
++  if (next == p) {  /* gc_separate_one appended this userdata to mmudata. */
++    lj_assertG(gcref(g->gc.mmudata) == o && iswhite(o), "unexpected finalizer");
++    makewhite(g, o);
++    gc_mark(g, o);
++  }
++  return next;
++}
++
++static size_t gc_select_mark_plan(global_State *g)
++{
++  GCRef *p = &mainthread(g)->nextgc;
++  GCRef *plan = mref(g->gc.udplan, GCRef);
++  MSize count = g->gc.udplancount, i;
++  const unsigned l1 = gc_prefetch_l1();
++  GCobj *o;
++  size_t m = 0;
++  while ((o = gcref(*p)) != gcref(g->gc.udplanhead) && o != NULL)
++    p = gc_select_mark_one(g, p, o, &m);
++  for (i = 0; i < count; ++i) {
++#if defined(__GNUC__) || defined(__clang__)
++    if (i+8 < count) {
++      if (l1) __builtin_prefetch(gcref(plan[i+8]), 0, 3);
++      else __builtin_prefetch(gcref(plan[i+8]), 0, 1);
++    }
++#endif
++    o = gcref(plan[i]);
++    lj_assertG(gcref(*p) == o, "userdata traversal plan changed");
++    p = gc_select_mark_one(g, p, o, &m);
++  }
++  g->gc.udplanstate = 0;
++  gc_prefetch_stats(2, l1, count);
++  return m;
++}
++#endif
++
+ /* Atomic part of the GC cycle, transitioning from mark to sweep phase. */
+-static void atomic(global_State *g, lua_State *L)
++typedef uint64_t (*GCClockNs)(void);
++#if defined(__ANDROID__)
++extern void xray_lua_gc_slow_stage(unsigned int phase, uint64_t duration_ns,
++                                   uint64_t heap_bytes) __attribute__((weak));
++#endif
++static void gc_atomic_profile(global_State *g, GCClockNs clock_ns,
++                              uint64_t *started, unsigned int phase)
++{
++  if (clock_ns) {
++    uint64_t now = clock_ns();
++#if defined(__ANDROID__)
++    if (now - *started >= 1000000 && xray_lua_gc_slow_stage)
++      xray_lua_gc_slow_stage(phase, now - *started, (uint64_t)g->gc.total);
++#else
++    UNUSED(g); UNUSED(phase);
++#endif
++    *started = clock_ns();
++  }
++}
++static void atomic(global_State *g, lua_State *L, GCClockNs clock_ns)
+ {
+   size_t udsize;
++  uint64_t started = clock_ns ? clock_ns() : 0;
+ 
+   gc_mark_uv(g);  /* Need to remark open upvalues (the thread may be dead). */
+   gc_propagate_gray(g);  /* Propagate any left-overs. */
++  gc_atomic_profile(g, clock_ns, &started, 6);
+ 
+   setgcrefr(g->gc.gray, g->gc.weak);  /* Empty the list of weak tables. */
+   setgcrefnull(g->gc.weak);
+@@ -623,17 +827,31 @@ static void atomic(global_State *g, lua_State *L)
+   gc_traverse_curtrace(g);  /* Traverse current trace. */
+   gc_mark_gcroot(g);  /* Mark GC roots (again). */
+   gc_propagate_gray(g);  /* Propagate all of the above. */
++  gc_atomic_profile(g, clock_ns, &started, 7);
+ 
+   setgcrefr(g->gc.gray, g->gc.grayagain);  /* Empty the 2nd chance list. */
+   setgcrefnull(g->gc.grayagain);
+   gc_propagate_gray(g);  /* Propagate it. */
+-
+-  udsize = lj_gc_separateudata(g, 0);  /* Separate userdata to be finalized. */
+-  gc_mark_mmudata(g);  /* Mark them. */
++  gc_atomic_profile(g, clock_ns, &started, 8);
++
++#if defined(__ANDROID__) || defined(COPVR_GC_TEST)
++  if (g->gc.udplanstate == 2 && !gcref(g->gc.mmudata) &&
++      xray_lua_gc_onepass && xray_lua_gc_onepass()) {
++    udsize = gc_select_mark_plan(g);
++    gc_atomic_profile(g, clock_ns, &started, 12);
++  } else
++#endif
++  {
++    udsize = lj_gc_separateudata(g, 0);
++    gc_atomic_profile(g, clock_ns, &started, 9);
++    gc_mark_mmudata(g);
++  }
+   udsize += gc_propagate_gray(g);  /* And propagate the marks. */
++  gc_atomic_profile(g, clock_ns, &started, 10);
+ 
+   /* All marking done, clear weak tables. */
+   gc_clearweak(g, gcref(g->gc.weak));
++  gc_atomic_profile(g, clock_ns, &started, 11);
+ 
+   lj_buf_shrink(L, &g->tmpbuf);  /* Shrink temp buffer. */
+ 
+@@ -645,7 +863,7 @@ static void atomic(global_State *g, lua_State *L)
+ }
+ 
+ /* GC state machine. Returns a cost estimate for each step performed. */
+-static size_t gc_onestep(lua_State *L)
++static size_t gc_onestep(lua_State *L, GCClockNs clock_ns)
+ {
+   global_State *g = G(L);
+   switch (g->gc.state) {
+@@ -655,12 +873,17 @@ static size_t gc_onestep(lua_State *L)
+   case GCSpropagate:
+     if (gcref(g->gc.gray) != NULL)
+       return propagatemark(g);  /* Propagate one gray object. */
++    /* Enable the traversal plan only for the timed API. Ordinary/full GC can
++    ** finish a plan already in progress, or use the unchanged list walk. */
++    if ((clock_ns || g->gc.udplanstate == 1) &&
++        g->gc.udplanstate < 2 && !gc_prepare_udplan(L))
++      return GCSTEPSIZE;
+     g->gc.state = GCSatomic;  /* End of mark phase. */
+     return 0;
+   case GCSatomic:
+     if (tvref(g->jit_base))  /* Don't run atomic phase on trace. */
+       return LJ_MAX_MEM;
+-    atomic(g, L);
++    atomic(g, L, clock_ns);
+     g->gc.state = GCSsweepstring;  /* Start of sweep phase. */
+     g->gc.sweepstr = 0;
+     return 0;
+@@ -727,7 +950,7 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
+   if (g->gc.total > g->gc.threshold)
+     g->gc.debt += g->gc.total - g->gc.threshold;
+   do {
+-    lim -= (GCSize)gc_onestep(L);
++    lim -= (GCSize)gc_onestep(L, NULL);
+     if (g->gc.state == GCSpause) {
+       g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;
+       g->vmstate = ostate;
+@@ -747,6 +970,93 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
+ }
+ 
+ /* Ditto, but fix the stack top first. */
++#if defined(__ANDROID__) || defined(COPVR_PIPELINE_TEST)
++/* No Lua callback, no weak-reference changes, no cycle start or atomic step.
++** The render producer has transferred exclusive VM ownership for this interval.
++** Budgeted callers resume the ordinary collector if a phase boundary was hit.
++** A mark step that would allocate the userdata plan also stays on the owner. */
++int copvr_gc_work_until(lua_State *L, uint64_t deadline, GCClockNs clock_ns)
++{
++  global_State *g = G(L);
++  int32_t saved = g->vmstate;
++  int result = -1;
++  if (L != mainthread(g) || tvref(g->jit_base) || g->gc.threshold != LJ_MAX_MEM)
++    return -1;
++  setvmstate(g, GC);
++  for (;;) {
++    unsigned phase = g->gc.state;
++    if (phase != GCSsweepstring && phase != GCSsweep &&
++        !(phase == GCSpropagate && gcref(g->gc.gray) != NULL))
++      break;
++    /* Leave stack shrinking and the last sweep (resize, debt update and
++    ** potential cycle completion) to the normal timed collector. */
++    if (phase == GCSpropagate && gcref(g->gc.gray)->gch.gct == ~LJ_TTHREAD)
++      break;
++    if (phase == GCSsweep) {
++      GCobj *next = gcref(*mref(g->gc.sweep, GCRef));
++      unsigned n = GCSWEEPMAX;
++      while (next && n--) next = gcref(next->gch.nextgc);
++      if (!next) break;
++    }
++    if (clock_ns() >= deadline) {
++      if (result == 0) result = 1;
++      break;
++    }
++    gc_onestep(L, clock_ns);
++    result = 0;
++  }
++  g->vmstate = saved;
++  return result;
++}
++#endif
++
++#if LJ_TARGET_POSIX
++/* The timed API must check its deadline between state-machine steps, not only
++** after a complete estimated-work batch. Atomic marking/a single finalizer
++** remain indivisible; never pause inside one or change collector invariants. */
++int lj_gc_step_budget(lua_State *L, uint64_t deadline, uint64_t (*clock_ns)(void))
++{
++  global_State *g = G(L);
++  GCSize lim;
++  int32_t ostate = g->vmstate;
++  if (clock_ns() >= deadline) return 0;
++  setvmstate(g, GC);
++  lim = (GCSTEPSIZE/100) * g->gc.stepmul;
++  if (lim == 0) lim = LJ_MAX_MEM;
++  if (g->gc.total > g->gc.threshold)
++    g->gc.debt += g->gc.total - g->gc.threshold;
++  do {
++    uint64_t started = clock_ns();
++    unsigned int phase = g->gc.state;
++    uint64_t now;
++    lim -= (GCSize)gc_onestep(L, clock_ns);
++    now = clock_ns();
++#if defined(__ANDROID__)
++    if (now - started >= 1000000 && xray_lua_gc_slow_stage)
++      xray_lua_gc_slow_stage(phase, now - started, (uint64_t)g->gc.total);
++#else
++    UNUSED(started); UNUSED(phase);
++#endif
++    if (g->gc.state == GCSpause) {
++      g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;
++      g->vmstate = ostate;
++      return 1;
++    }
++    if (now >= deadline) break;
++  } while (sizeof(lim) == 8 ? ((int64_t)lim > 0) : ((int32_t)lim > 0));
++  if (g->gc.debt < GCSTEPSIZE) {
++    g->gc.threshold = g->gc.total + GCSTEPSIZE;
++    g->vmstate = ostate;
++    return -1;
++  } else {
++    g->gc.debt -= GCSTEPSIZE;
++    g->gc.threshold = g->gc.total;
++    g->vmstate = ostate;
++    return 0;
++  }
++}
++#endif
++
+ void LJ_FASTCALL lj_gc_step_fixtop(lua_State *L)
+ {
+   if (curr_funcisL(L)) L->top = curr_topL(L);
+@@ -782,12 +1092,12 @@ void lj_gc_fullgc(lua_State *L)
+     g->gc.sweepstr = 0;
+   }
+   while (g->gc.state == GCSsweepstring || g->gc.state == GCSsweep)
+-    gc_onestep(L);  /* Finish sweep. */
++    gc_onestep(L, NULL);  /* Finish sweep. */
+   lj_assertG(g->gc.state == GCSfinalize || g->gc.state == GCSpause,
+ 	     "bad GC state");
+   /* Now perform a full GC. */
+   g->gc.state = GCSpause;
+-  do { gc_onestep(L); } while (g->gc.state != GCSpause);
++  do { gc_onestep(L, NULL); } while (g->gc.state != GCSpause);
+   g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;
+   g->vmstate = ostate;
+ }
+diff --git a/src/lj_gc.h b/src/lj_gc.h
+index f3b3d1b..0bf8f03 100644
+--- a/src/lj_gc.h
++++ b/src/lj_gc.h
+@@ -59,6 +59,10 @@ LJ_FUNC void lj_gc_finalize_cdata(lua_State *L);
+ #endif
+ LJ_FUNC void lj_gc_freeall(global_State *g);
+ LJ_FUNCA int LJ_FASTCALL lj_gc_step(lua_State *L);
++#if LJ_TARGET_POSIX
++LJ_FUNC int lj_gc_step_budget(lua_State *L, uint64_t deadline,
++                             uint64_t (*clock_ns)(void));
++#endif
+ LJ_FUNCA void LJ_FASTCALL lj_gc_step_fixtop(lua_State *L);
+ #if LJ_HASJIT
+ LJ_FUNC int LJ_FASTCALL lj_gc_step_jit(global_State *g, MSize steps);
+diff --git a/src/lj_jit.h b/src/lj_jit.h
+index 03ed3ea..c57332f 100644
+--- a/src/lj_jit.h
++++ b/src/lj_jit.h
+@@ -438,9 +438,13 @@ typedef struct jit_State {
+   int32_t framedepth;	/* Current frame depth. */
+   int32_t retdepth;	/* Return frame depth (count of RETF). */
+ 
++#if LJ_TARGET_X86ORX64 || LJ_TARGET_PPC || LJ_TARGET_MIPS
+   uint32_t k32[LJ_K32__MAX];  /* Common 4 byte constants used by backends. */
++#endif
+   TValue ksimd[LJ_KSIMD__MAX*2+1];  /* 16 byte aligned SIMD constants. */
++#if LJ_TARGET_X86ORX64 || LJ_TARGET_MIPS
+   TValue k64[LJ_K64__MAX];  /* Common 8 byte constants. */
++#endif
+ 
+   IRIns *irbuf;		/* Temp. IR instruction buffer. Biased with REF_BIAS. */
+   IRRef irtoplim;	/* Upper limit of instuction buffer (biased). */
+diff --git a/src/lj_mcode.c b/src/lj_mcode.c
+index 9ce1dee..b215f6e 100644
+--- a/src/lj_mcode.c
++++ b/src/lj_mcode.c
+@@ -98,6 +98,72 @@ static int mcode_setprot(void *p, size_t sz, DWORD prot)
+ #define MCPROT_RX	(PROT_READ|PROT_EXEC)
+ #define MCPROT_RWX	(PROT_READ|PROT_WRITE|PROT_EXEC)
+ 
++#if LJ_TARGET_ARM64 && defined(__ANDROID__)
++/* CoPVR: the monolithic libmain.so is ~58MB, so almost the whole +-62MB
++** window around lj_vm is already mapped and random mmap() probing fails
++** (every trace aborted with MCODEAL). Carve mcode areas out of a .bss pool
++** inside libmain instead: it is always within ARM64 branch range of lj_vm.
++** Untouched pool pages are never committed.
++** Defined BEFORE mcode_free() so pool chunks are returned cleanly instead of munmap().
++*/
++#define LJ_MCODE_POOL		1
++#define MCPOOL_CHUNK		((size_t)0x10000)
++#define MCPOOL_SIZE		((size_t)32 << 20)
++#define MCPOOL_NCHUNK		(MCPOOL_SIZE / MCPOOL_CHUNK)
++static uint8_t mcpool_mem[MCPOOL_SIZE] __attribute__((aligned(0x10000)));
++static uint8_t mcpool_used[MCPOOL_NCHUNK];
++static int mcpool_lock;
++
++static void mcpool_acquire(void)
++{
++  while (__atomic_exchange_n(&mcpool_lock, 1, __ATOMIC_ACQUIRE)) {}
++}
++
++static void mcpool_release(void)
++{
++  __atomic_store_n(&mcpool_lock, 0, __ATOMIC_RELEASE);
++}
++
++static int mcpool_owns(void *p)
++{
++  return (uint8_t *)p >= mcpool_mem && (uint8_t *)p < mcpool_mem + MCPOOL_SIZE;
++}
++
++static void *mcpool_alloc(size_t sz, int prot)
++{
++  size_t need = (sz + MCPOOL_CHUNK - 1) / MCPOOL_CHUNK, i, run = 0;
++  void *p = NULL;
++  mcpool_acquire();
++  for (i = 0; i < MCPOOL_NCHUNK; i++) {
++    run = mcpool_used[i] ? 0 : run + 1;
++    if (run == need) {
++      size_t first = i + 1 - need;
++      memset(mcpool_used + first, 1, need);
++      p = mcpool_mem + first * MCPOOL_CHUNK;
++      break;
++    }
++  }
++  mcpool_release();
++  if (p && mprotect(p, sz, prot) != 0) {
++    mcpool_acquire();
++    memset(mcpool_used + ((uint8_t *)p - mcpool_mem) / MCPOOL_CHUNK, 0, need);
++    mcpool_release();
++    p = NULL;
++  }
++  return p;
++}
++
++static void mcpool_free(void *p, size_t sz)
++{
++  size_t need = (sz + MCPOOL_CHUNK - 1) / MCPOOL_CHUNK;
++  mprotect(p, sz, MCPROT_RW);
++  madvise(p, sz, MADV_DONTNEED);  /* Return pages; they read back as zero. */
++  mcpool_acquire();
++  memset(mcpool_used + ((uint8_t *)p - mcpool_mem) / MCPOOL_CHUNK, 0, need);
++  mcpool_release();
++}
++#endif
++
+ static void *mcode_alloc_at(jit_State *J, uintptr_t hint, size_t sz, int prot)
+ {
+   void *p = mmap((void *)hint, sz, prot, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
+@@ -111,6 +177,12 @@ static void *mcode_alloc_at(jit_State *J, uintptr_t hint, size_t sz, int prot)
+ static void mcode_free(jit_State *J, void *p, size_t sz)
+ {
+   UNUSED(J);
++#ifdef LJ_MCODE_POOL
++  if (mcpool_owns(p)) {
++    mcpool_free(p, sz);
++    return;
++  }
++#endif
+   munmap(p, sz);
+ }
+ 
+@@ -213,6 +285,16 @@ static void *mcode_alloc(jit_State *J, size_t sz)
+   /* First try a contiguous area below the last one. */
+   uintptr_t hint = J->mcarea ? (uintptr_t)J->mcarea - sz : 0;
+   int i;
++#ifdef LJ_MCODE_POOL
++  {
++    void *p = mcpool_alloc(sz, MCPROT_GEN);
++    if (p) {
++      if ((uintptr_t)p + sz - target < range || target - (uintptr_t)p < range)
++	return p;
++      mcpool_free(p, sz);  /* Pool out of range: fall back to probing. */
++    }
++  }
++#endif
+   /* Limit probing iterations, depending on the available pool size. */
+   for (i = 0; i < LJ_TARGET_JUMPRANGE; i++) {
+     if (mcode_validptr(hint)) {
+diff --git a/src/lj_obj.h b/src/lj_obj.h
+index fcc5262..fadec4b 100644
+--- a/src/lj_obj.h
++++ b/src/lj_obj.h
+@@ -599,6 +599,14 @@ typedef struct GCState {
+   GCSize estimate;	/* Estimate of memory actually in use. */
+   MSize stepmul;	/* Incremental GC step granularity. */
+   MSize pause;		/* Pause between successive GC cycles. */
++  /* Non-owning userdata traversal plan, prepared incrementally before atomic.
++  ** Nodes remain linked/live until sweep; new userdata only prepend the list. */
++  MRef udplan;
++  GCRef udplanhead;
++  GCRef udplannext;
++  MSize udplancount;
++  MSize udplancap;
++  uint8_t udplanstate;  /* 0=idle, 1=building, 2=ready, 3=fallback, 4=mark plan. */
+ #if LJ_64
+   MRef lightudseg;	/* Upper bits of lightuserdata segments. */
+ #endif

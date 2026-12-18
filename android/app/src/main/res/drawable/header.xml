@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/skyline"/>
+    <item><shape><gradient android:angle="0" android:startColor="#FA141918" android:centerColor="#00141918" android:endColor="#DA141918"/></shape></item>
+    <item><shape><gradient android:angle="90" android:startColor="#FF141918" android:centerColor="#00141918" android:endColor="#24141918"/></shape></item>
+</layer-list>

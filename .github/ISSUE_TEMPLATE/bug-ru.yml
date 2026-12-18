@@ -1,0 +1,57 @@
+name: Сообщить об ошибке · Русский
+description: Вылеты, просадки FPS, графика, управление, прохождение и установка.
+labels:
+- bug
+body:
+- type: markdown
+  attributes:
+    value: Спасибо за тестирование! Пример заголовка — **Мерцает ремешок КПК при беге на Затоне**.
+      Сначала [проверьте похожие сообщения](https://github.com/zondy1i/stalker-cop-vr-quest/issues?q=is%3Aissue).
+      На каждый баг лучше завести отдельную задачу.
+- type: input
+  id: build
+  attributes:
+    label: Сборка и шлем
+    description: Название APK или версия релиза и модель Quest.
+    placeholder: Альфа 1, Quest 3S
+  validations:
+    required: true
+- type: dropdown
+  id: area
+  attributes:
+    label: Где возникла проблема?
+    options:
+    - Установка или запуск
+    - Вылет или зависание
+    - FPS или рывки
+    - Графика или ASW
+    - Комфорт, управление или снаряжение
+    - Задания, сохранения или игровой процесс
+    - Другое
+  validations:
+    required: true
+- type: textarea
+  id: reproduce
+  attributes:
+    label: Что случилось и как это повторить?
+    description: Укажите локацию, свои действия, результат, что ожидали и как часто это повторяется.
+      Даже если баг был один раз, о нём стоит написать.
+    placeholder: На палубе Скадовска я поднял КПК и пошёл вперёд…
+  validations:
+    required: true
+- type: input
+  id: graphics
+  attributes:
+    label: Графика и производительность
+    description: Пресет, частота экрана, включён ли ASW и FPS, если замеряли.
+    placeholder: Баланс, 72 Гц, ASW вкл., 35 FPS
+  validations:
+    required: false
+- type: textarea
+  id: evidence
+  attributes:
+    label: Скриншот или короткое видео
+    description: По возможности перетащите файлы сюда. Если искажение видно только в шлеме, опишите
+      его и движение, при котором оно возникает. Уберите из записи личные данные.
+  validations:
+    required: false

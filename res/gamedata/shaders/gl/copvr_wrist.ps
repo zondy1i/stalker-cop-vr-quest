@@ -1,0 +1,7 @@
+#include "common.h"
+#include "iostructs\p_TL.h"
+
+float4 _main(p_TL I)
+{
+	return tex2D(s_base, I.Tex0) * I.Color;
+}

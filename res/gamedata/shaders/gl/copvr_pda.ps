@@ -1,0 +1,8 @@
+#include "common.h"
+#include "iostructs\p_TL.h"
+
+float4 _main(p_TL I)
+{
+	float4 pixel = tex2D(s_base, I.Tex0);
+	return float4(pixel.rgb * I.Color.rgb, smoothstep(0.02, 0.20, pixel.a) * I.Color.a);
+}
