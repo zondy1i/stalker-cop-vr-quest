@@ -17,6 +17,7 @@
 #include "copvr/engine_vr_hook.hpp"
 #include "copvr/gl_submit_api.hpp"
 #include "copvr/dual_frame_api.hpp"
+#include "copvr/r8.hpp"
 #include "copvr/temporal_api.hpp"
 #include "copvr/vr_profile.hpp"
 #include "copvr/game_cpu_profile.hpp"
@@ -43,6 +44,23 @@ ref_light precache_light = 0;
 using namespace xray;
 
 #if defined(XR_PLATFORM_ANDROID)
+extern "C" int copvr_r8_mode()
+{
+    static const auto mode = [] {
+        using namespace copvr::r8;
+        if (!has(Core.Params, "-copvr_r8_ab")) return selectMode(Core.Params, false);
+        FS_Path* app = nullptr;
+        const auto result = selectMode(Core.Params, FS.get_path("$app_data_root$", &app) && app &&
+            isolatedRoot(app->m_Path));
+        Msg("* CoPVR XR_R8 comparison=%u", unsigned(result == Mode::trial));
+        return result;
+    }();
+    return static_cast<int>(mode);
+}
+extern "C" void copvr_pacing_event(const char* line)
+{
+    Msg("* CoPVR %s",line);
+}
 // At most one sealed frame is allowed. Only its producer may reclaim the
 // context and publish completion. All GL traffic meanwhile uses the FIFO.
 extern "C" void copvr_dual_barrier()

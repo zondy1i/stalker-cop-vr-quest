@@ -3,12 +3,18 @@
 #include "FBasicVisual.h"
 #ifdef XR_RENDER_GLES
 #include "xrCore/FMesh.hpp"
+#if defined(XR_PLATFORM_ANDROID)
+#include <memory>
+namespace copvr::terrainocclusion { struct Run; }
+namespace copvr::leafpackets { struct Run; }
+#endif
 #endif
 
 struct FSlideWindowItem;
 
 namespace xray::render::RENDER_NAMESPACE
 {
+struct LeafConePlacement;
 class FTreeVisual : public dxRender_Visual, public IRender_Mesh
 {
 private:
@@ -23,6 +29,15 @@ protected:
     _5color c_scale;
     _5color c_bias;
     Fmatrix xform;
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    // Only the original level visuals own these buffers. Copies, dynamic
+    // models, shadow passes and ordinary mono draws keep the source mesh.
+    std::shared_ptr<VertexStagingBuffer> leafBuffer;
+    std::shared_ptr<LeafConePlacement> leafCones;
+    ref_geom leafGeometry;
+    u32 leafBase{};
+    float leafScale{};
+#endif
 
 public:
     virtual void Render(CBackend& cmd_list, float LOD, bool use_fast_geo) override; // LOD - Level Of Detail  [0.0f - min, 1.0f - max], Ignored
@@ -36,6 +51,15 @@ public:
     void stereo_view_transform(Fmatrix& result, const Fmatrix& view) const { result.mul_43(view, xform); }
     void stereo_stream_record(float* data,const Fmatrix& left,const Fmatrix& right,unsigned mask) const;
     void stereo_native_record(float* world,float* scale,float* bias,float* sun) const;
+#if defined(XR_PLATFORM_ANDROID)
+    static bool cacheWorldLeaves();
+    static bool retainLeafIndices();
+    static bool retainTreeVertices(const VertexElement* format);
+    static void prepareWorldLeaves(const xr_vector<dxRender_Visual*>& visuals);
+    bool worldLeafReady() const;
+    void renderWorldLeaf(CBackend& cmd_list, float lod, unsigned eyeMask = 0,
+        copvr::terrainocclusion::Run* terrain = nullptr, copvr::leafpackets::Run* packets = nullptr);
+#endif
 #endif
 };
 
@@ -70,6 +94,8 @@ public:
     virtual ~FTreeVisual_PM(void);
 #ifdef XR_RENDER_GLES
     u32 stereo_lod_state() const { return last_lod; }
+    const FSlideWindowItem* leafSlides() const { return pSWI; }
+    bool worldLeafWindowsValid() const { return pSWI && pSWI->sw && last_lod<pSWI->count; }
     u32 stereo_selected_lod(float lod) const
     {
         return lod >= 0.f ? u32(iFloor((1.f - lod) * float(pSWI->count - 1) + 0.5f)) : last_lod;

@@ -1,0 +1,145 @@
+-- Quest-only save name panel. CoP uses single-byte CP1251 in the UI.
+-- Non-ASCII names are stored as ASCII keys so Android shared storage, Lua
+-- and the engine's save/load console all agree on exactly the same path.
+local limit = 22
+local prefix = "vr_ru_"
+local rows = {
+    {"1234567890-_", "qwertyuiop", "asdfghjkl", "zxcvbnm"},
+    {"1234567890-_", "\233\246\243\234\229\237\227\248\249\231\245\250", "\244\251\226\224\239\240\238\235\228\230\253", "\255\247\241\236\232\242\252\225\254\184"}
+}
+
+function disk_name(value)
+    if not string.find(value, "[ \128-\255]") and not string.find(value, "^"..prefix) then
+        return string.lower(value)
+    end
+    return prefix .. (string.gsub(value, ".", function(ch)
+        return string.format("%02x", string.byte(ch))
+    end))
+end
+
+function display_name(name)
+    local hex = string.match(name, "^"..prefix.."([a-f0-9]+)$")
+    if not hex or #hex % 2 ~= 0 or #hex > 2*limit then return name end
+    local decoded = string.gsub(hex, "..", function(pair)
+        return string.char(tonumber(pair,16))
+    end)
+    if string.find(decoded, "[^a-z0-9_ \184\224-\255%-]") or disk_name(decoded) ~= name then return name end
+    return decoded
+end
+
+function default_name(taken)
+    local n = 1
+    while taken[string.format("vr_%03d",n)] do n = n+1 end
+    return string.format("vr_%03d",n)
+end
+
+function set_name(dialog,name)
+    dialog.vrFile = name
+    local label = display_name(name)
+    if #label > limit then label = string.sub(label,1,limit-3).."..." end
+    dialog.vrField:TextControl():SetText(label)
+end
+
+local function redraw(d)
+    d.vrDisplay:TextControl():SetText(d.vrDraft.."_")
+    for row=1,4 do
+        local chars = rows[d.vrLayout][row]
+        for col=1,12 do
+            local key = d.vrKeys[row][col]
+            key:Show(col<=#chars)
+            if col<=#chars then
+                key:SetWndPos(vector2():set(40+(12-#chars)*33+(col-1)*66,110+(row-1)*65))
+                key:TextControl():SetText(string.sub(chars,col,col))
+            end
+        end
+    end
+    d.vrSwitch:TextControl():SetText(d.vrLayout==1 and "RU" or "EN")
+end
+
+function close(d,accept)
+    if accept then
+        local text = string.match(d.vrDraft, "^%s*(.-)%s*$")
+        if #text==0 then return end
+        if d.vrEdited then set_name(d,disk_name(text)) end
+    end
+    d.vrTyping=false
+    d.vrPanel:Show(false)
+    d.form:Show(true)
+end
+
+local function append(d,ch)
+    if d.vrReplace then d.vrDraft="" end
+    d.vrReplace=false
+    if #d.vrDraft < limit and (ch~=" " or #d.vrDraft>0) then
+        d.vrDraft=d.vrDraft..ch
+        d.vrEdited=true
+    end
+    redraw(d)
+end
+
+local function make_panel(d,xml)
+    local ru=string.find(game.translate_string("ui_mm_save_game"),"[\192-\255]")~=nil
+    d.vrLayout=ru and 2 or 1
+    d.vrPanel=xml:InitStatic("panel",d)
+    d.vrDisplay=xml:InitStatic("display",d.vrPanel)
+    local function key(face,id,label,callback)
+        local button=xml:Init3tButton(face,d.vrPanel)
+        d:Register(button,id)
+        d:AddCallback(id,ui_events.BUTTON_CLICKED,callback,d)
+        button:TextControl():SetText(label)
+        return button
+    end
+    d.vrKeys={}
+    for i=1,4 do
+        d.vrKeys[i]={}
+        for j=1,12 do
+            local r,c=i,j
+            d.vrKeys[i][j]=key(i==1 and "digit" or "key","vr_k"..i.."_"..j,"",function()
+                local chars=rows[d.vrLayout][r]
+                if c<=#chars then append(d,string.sub(chars,c,c)) end
+            end)
+        end
+    end
+    local function action(id,x,w,text,fn)
+        local k=key(id,id,text,fn)
+        k:SetWndPos(vector2():set(x,380))
+        k:SetWidth(w)
+        k:SetHeight(60)
+        return k
+    end
+    d.vrSwitch=action("vr_lang",40,84,"",function() d.vrLayout=3-d.vrLayout; redraw(d) end)
+    action("vr_space",130,154,ru and "\207\240\238\225\229\235" or "Space",function() append(d," ") end)
+    action("vr_erase",290,95,"<-",function()
+        d.vrDraft=string.sub(d.vrDraft,1,-2)
+        d.vrReplace=false
+        d.vrEdited=true
+        redraw(d)
+    end)
+    action("vr_clear",391,136,ru and "\209\242\229\240\229\242\252" or "Clear",function()
+        d.vrDraft=""
+        d.vrEdited=true
+        redraw(d)
+    end)
+    action("vr_cancel",533,137,ru and "\206\242\236\229\237\224" or "Cancel",function() close(d,false) end)
+    action("vr_done",676,150,ru and "\195\238\242\238\226\238" or "Done",function() close(d,true) end)
+end
+
+function init(d,pos,width)
+    local xml=CScriptXmlInit()
+    xml:ParseFile("copvr_keyboard.xml")
+    d.vrField=xml:Init3tButton("field",d.form)
+    d.vrField:SetWndPos(vector2():set(pos.x,pos.y-7))
+    d.vrField:SetWidth(width)
+    make_panel(d,xml)
+    d.vrPanel:Show(false)
+    d:Register(d.vrField,"vr_filename")
+    d:AddCallback("vr_filename",ui_events.BUTTON_CLICKED,function()
+        d.vrDraft=string.sub(display_name(d.vrFile),1,limit)
+        d.vrReplace=d.vrFile==d.vrDefault
+        d.vrTyping=true
+        d.vrEdited=false
+        d.form:Show(false)
+        d.vrPanel:Show(true)
+        redraw(d)
+    end,d)
+end

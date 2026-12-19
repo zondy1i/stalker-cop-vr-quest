@@ -1133,6 +1133,23 @@ bool copvr::remoteDrawPending(unsigned id)
     return false;
 }
 
+namespace copvr_game {
+bool magazinePouch(const Fmatrix& camera,const Fvector& palm)
+{
+    Fmatrix frame;
+    return bodyFrame(camera,frame) && palm.distance_to(beltWorldPos(BeltAmmo,frame))<=.16f;
+}
+bool canPullMagazine(const CopVrControls& controls,const Fmatrix& camera,const Fvector& palm,int side,bool weapon)
+{
+    return !handInAnyBodyZone(camera,palm,side) && !handNearActiveWeapon(controls,camera,palm,side,weapon);
+}
+void settleMagazinesForSave()
+{
+    auto* actor=magazineOwner();
+    if(actor && actor==g_actor && actor->g_Alive()) resetDetachedMagazines(actor);
+}
+}
+
 void CActor::UpdateCL()
 {
     copvr::GameCpuSpan cpuActor("actor.update_total",Device.dwFrame);

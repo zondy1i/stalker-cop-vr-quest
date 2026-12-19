@@ -1,3 +1,136 @@
+diff --git a/luabind/detail/make_instance.hpp b/luabind/detail/make_instance.hpp
+index c192721..43e057d 100644
+--- a/luabind/detail/make_instance.hpp
++++ b/luabind/detail/make_instance.hpp
+@@ -59,6 +59,39 @@ namespace luabind {
+ 			return cls;
+ 		}
+ 
++#if (defined(__ANDROID__) && defined(__aarch64__)) || defined(COPVR_COMPACT_REF_TEST)
++		// Borrowed pointers with the exact registered type and zero base
++		// offset need neither a per-instance class ID nor an adjustment.
++		// Keep the pointer slot and release semantics of pointer_holder.
++		template <class T>
++		class direct_reference_holder final : public instance_holder
++		{
++			using object_type = typename std::remove_cv<T>::type;
++			mutable T* p;
++			void* weak = nullptr;
++
++		public:
++			explicit direct_reference_holder(T* value) noexcept
++				: instance_holder(std::is_const<T>::value), p(value) {}
++
++			std::pair<void*, int> get(cast_graph const& casts, class_id target) const override
++			{
++				if (target == registered_class<T*>::id) return { &p, 0 };
++				void* ptr = weak ? weak : const_cast<object_type*>(p);
++				if (!ptr) return { nullptr, 0 };
++				const class_id type = registered_class<object_type>::id;
++				if (target == type) return { ptr, 0 };
++				return casts.cast(ptr, type, target, type, ptr);
++			}
++
++			void release() override
++			{
++				weak = const_cast<object_type*>(p);
++				release_ownership(p);
++			}
++		};
++#endif
++
+ 		// Create an appropriate instance holder for the given pointer like object.
+ 		template <class P>
+ 		void make_pointer_instance(lua_State* L, P p)
+@@ -75,9 +108,24 @@ namespace luabind {
+ 			object_rep* instance = push_new_instance(L, cls);
+ 
+ 			using value_type = typename std::remove_reference<P>::type;
++#if (defined(__ANDROID__) && defined(__aarch64__)) || defined(COPVR_COMPACT_REF_TEST)
++			if constexpr (std::is_pointer<value_type>::value)
++			{
++				using item = typename std::remove_pointer<value_type>::type;
++				using plain = typename std::remove_cv<item>::type;
++				if (dynamic.first == registered_class<plain>::id && dynamic.second == p)
++				{
++					using direct = direct_reference_holder<item>;
++					static_assert(sizeof(direct) <= 32, "Direct reference exceeds inline storage");
++					void* storage = instance->allocate(sizeof(direct), alignof(direct));
++					instance->set_instance(new (storage) direct(p));
++					return;
++				}
++			}
++#endif
+ 			using holder_type = pointer_holder<value_type>;
+ 
+-			void* storage = instance->allocate(sizeof(holder_type));
++			void* storage = instance->allocate(sizeof(holder_type), alignof(holder_type));
+ 
+ 			try
+ 			{
+@@ -112,7 +160,7 @@ namespace luabind {
+ 				using value_type = typename std::remove_reference<ValueType>::type;
+ 				using holder_type = pointer_like_holder<value_type>;
+ 
+-				void* storage = instance->allocate(sizeof(holder_type));
++				void* storage = instance->allocate(sizeof(holder_type), alignof(holder_type));
+ 
+ 				try {
+ 					new (storage) holder_type(L, std::forward<ValueType>(val), dynamic.first, dynamic.second);
+@@ -144,7 +192,7 @@ namespace luabind {
+ 			using value_type = typename std::remove_reference<ValueType>::type;
+ 			using holder_type = value_holder<value_type>;
+ 
+-			void* storage = instance->allocate(sizeof(holder_type));
++			void* storage = instance->allocate(sizeof(holder_type), alignof(holder_type));
+ 
+ 			try {
+ 				new (storage) holder_type(L, std::forward<ValueType>(val));
+diff --git a/luabind/detail/object_rep.hpp b/luabind/detail/object_rep.hpp
+index 7b1b9a1..2b43f92 100644
+--- a/luabind/detail/object_rep.hpp
++++ b/luabind/detail/object_rep.hpp
+@@ -30,6 +30,7 @@
+ #include <luabind/detail/ref.hpp>
+ #include <type_traits>	// std::aligned_storage
+ #include <cstdlib>
++#include <cstddef>
+ 
+ namespace luabind {
+ 	namespace detail {
+@@ -70,9 +71,9 @@ namespace luabind {
+ 					m_instance->release();
+ 			}
+ 
+-			void* allocate(std::size_t size)
++			void* allocate(std::size_t size, std::size_t alignment = alignof(std::max_align_t))
+ 			{
+-				if(size <= 32) {
++				if(size <= 32 && alignment <= alignof(decltype(m_instance_buffer))) {
+ 					return &m_instance_buffer;
+ 				}
+ 				else {
+@@ -96,10 +97,20 @@ namespace luabind {
+ 			void operator=(object_rep const&) = delete;
+ 
+ 			instance_holder* m_instance;
++#if (defined(__ANDROID__) && defined(__aarch64__)) || defined(COPVR_COMPACT_REF_TEST)
++			// LuaJIT userdata only guarantees 8-byte alignment. Match it
++			// and keep holders requiring stronger alignment on the heap.
++			std::aligned_storage<32, alignof(void*)>::type m_instance_buffer;
++#else
+ 			std::aligned_storage<32>::type m_instance_buffer;
++#endif
+ 			class_rep* m_classrep; // the class information about this object's type
+ 			detail::lua_reference m_dependency_ref; // reference to lua table holding dependency references
+ 		};
++#if (defined(__ANDROID__) && defined(__aarch64__)) || defined(COPVR_COMPACT_REF_TEST)
++		static_assert(sizeof(object_rep) == 64, "Unexpected compact userdata layout");
++		static_assert(alignof(object_rep) <= 8, "LuaJIT userdata alignment exceeded");
++#endif
+ 
+ 		template<class T>
+ 		struct delete_s
 diff --git a/src/object_rep.cpp b/src/object_rep.cpp
 index 4d5f39b..0b94b1d 100644
 --- a/src/object_rep.cpp

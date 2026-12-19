@@ -2148,7 +2148,7 @@ public:
 };
 
 Flags32 copvrInteractionZoneFlags = {0};
-static Flags32 copvrPreferences = {copvr::AutoReturn};
+static Flags32 copvrPreferences = {copvr::AutoReturn | copvr::MagazineReach};
 
 class CCC_VrPreference final : public CCC_Mask
 {
@@ -2167,6 +2167,7 @@ void CCC_RegisterCommands()
     CMD3(CCC_VrPreference, "copvr_mirror_equipment", &copvrPreferences, copvr::MirrorEquipment);
     CMD3(CCC_VrPreference, "copvr_mirror_weapons", &copvrPreferences, copvr::MirrorWeapons);
     CMD3(CCC_VrPreference, "copvr_auto_return", &copvrPreferences, copvr::AutoReturn);
+    CMD3(CCC_VrPreference, "copvr_magazine_reach", &copvrPreferences, copvr::MagazineReach);
     CMD3(CCC_Mask, "copvr_show_interaction_zones", &copvrInteractionZoneFlags, 1u);
     ZoneScoped;
 

@@ -454,11 +454,57 @@ void CModelPool::Prefetch()
         dxRender_Visual* V = Create(item.first.c_str());
         Delete(V, FALSE);
     }
+#if defined(XR_PLATFORM_ANDROID) && defined(XR_RENDER_GLES)
+    if (strstr(Core.Params, "-copvr_warm_gear") && !xr_strcmp(section, "prefetch_visuals_single"))
+    {
+        // These are cold even after the stock prefetch on a number of Zaton
+        // saves. Do this before ResourcesDeferredUpload while GL is local.
+        // No server entities, inventory owners or Lua callbacks are created.
+        const double start = copvr::profileClockMs();
+        const char* const visuals[] = {
+            "dynamics\\devices\\dev_torch_light\\dev_torch_light",
+            "dynamics\\devices\\dev_binoculars\\dev_binoculars",
+            "dynamics\\devices\\dev_guitar\\dev_guitar",
+            "dynamics\\devices\\dev_harmonica\\dev_harmonica",
+            "dynamics\\weapons\\wpn_pm\\wpn_pm_hud",
+            "dynamics\\weapons\\wpn_mp5\\wpn_mp5_hud",
+            "dynamics\\weapons\\wpn_fort\\wpn_fort_hud",
+            "dynamics\\weapons\\wpn_bm16\\wpn_bm16_hud",
+        };
+        string_path path;
+        unsigned cold = 0;
+        for (const char* name : visuals)
+        {
+            if (Instance_Find(name) || !FS.exist(path, "$game_meshes$", name, ".ogf"))
+                continue;
+            auto* visual = Create(name);
+            Delete(visual, FALSE);
+            ++cold;
+        }
+        if (questEquipmentTextures.empty())
+        {
+            for (const char* name : {"internal\\internal_light_torch_r2", "wpn\\wpn_crosshair_bino"})
+            {
+                if (!FS.exist(path, "$game_textures$", name, ".dds"))
+                    continue;
+                ref_texture texture;
+                texture.create(name);
+                questEquipmentTextures.push_back(texture);
+            }
+        }
+        Msg("* CoPVR equipment prefetch: models=%u textures=%u ms=%.2f", cold,
+            unsigned(questEquipmentTextures.size()), copvr::profileClockMs() - start);
+    }
+#endif
     Logging(TRUE);
 }
 
 void CModelPool::ClearPool(BOOL b_complete)
 {
+#if defined(XR_PLATFORM_ANDROID) && defined(XR_RENDER_GLES)
+    if (b_complete)
+        questEquipmentTextures.clear();
+#endif
     for (auto& v : Pool)
         Discard(v.second, b_complete);
     Pool.clear();

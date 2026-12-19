@@ -249,6 +249,10 @@ void CDetailManager::Unload()
     m_visibles[0].clear();
     m_visibles[1].clear();
     m_visibles[2].clear();
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    for (auto& prepared : m_grassRows)
+        prepared = {};
+#endif
     FS.r_close(dtFS);
 }
 
@@ -257,6 +261,10 @@ extern ECORE_API float r_ssaDISCARD;
 void CDetailManager::UpdateVisibleM()
 {
     ZoneScoped;
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    for (auto& prepared : m_grassRows)
+        prepared.reset();
+#endif
 
     for (int i = 0; i != 3; ++i)
         for (auto& vis : m_visibles[i])
@@ -441,6 +449,15 @@ void CDetailManager::UpdateVisibleM()
             }
         }
     }
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    // Prepare per visibility job, including a second camera on the same
+    // device frame. No render state or GL calls run on this worker.
+    static const bool prepareRows = strstr(Core.Params, "-copvr_grass_rows") != nullptr;
+    static const bool preparePairs = strstr(Core.Params, "-copvr_grass_pairs") != nullptr;
+    if (isCopvr && prepareRows)
+        for (u32 variant = 0; variant < 3; ++variant)
+            m_grassRows[variant].build(m_visibles[variant],preparePairs);
+#endif
     if(traceGrass)
         Msg("* CoPVR grass list: frame=%u fade=%.1f density=%.2f instances[0-15,15-25,25-35,35+]=%u,%u,%u,%u pendingUnder30=%u",
             Device.dwFrame,dm_fade,ps_r__Detail_density,grassRing[0],grassRing[1],grassRing[2],grassRing[3],pendingNear);
@@ -463,6 +480,12 @@ void CDetailManager::Render(CBackend& cmd_list, const Fsphere* bounds)
 
     ZoneScoped;
 
+#if defined(XR_PLATFORM_ANDROID) && defined(XR_RENDER_GLES)
+    // A menu or transition frame may have no visibility pass for this view.
+    // Never wait on a missing task or draw a previous camera's detail list.
+    if (!m_calc_task)
+        return;
+#endif
     TaskScheduler->Wait(*m_calc_task);
 
     RImplementation.BasicStats.DetailRender.Begin();

@@ -6,6 +6,8 @@
 #include "gl_submit_api.hpp"
 #include "dual_frame_api.hpp"
 #include "gl_submit_queue.hpp"
+#include "tree_upload.hpp"
+#include "vertex_array_cache.hpp"
 #include "stereo_batch.hpp"
 #ifndef COPVR_GL_SUBMIT_TEST
 #include "vr_profile.hpp"
@@ -21,6 +23,9 @@
 
 #if defined(XR_PLATFORM_ANDROID) || defined(COPVR_GL_SUBMIT_TEST)
 #include <pthread.h>
+#ifndef COPVR_GL_SUBMIT_TEST
+#include <android/log.h>
+#endif
 namespace copvr::glsubmit {
 inline thread_local bool consumer{};
 static thread_local unsigned invokeDepth{};
@@ -39,20 +44,63 @@ static float eyePosition[3]{},eyeDirection[3]{};
 static unsigned vaoChecks{};
 static double threadCpuMs(){timespec t{};clock_gettime(CLOCK_THREAD_CPUTIME_ID,&t);return double(t.tv_sec)*1000.+double(t.tv_nsec)*.000001;}
 static double clockMs(){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();}
-static bool recording(){return active.load(std::memory_order_relaxed)&&!consumer;}
+static bool recording(){return active.load(std::memory_order_acquire)&&!consumer;}
 static bool queueInvalidate{};
 static unsigned invalidations{};
 #ifndef COPVR_GL_SUBMIT_TEST
 static bool measureSync{};
+// Producer only. Exclude start()'s ordinary handoff and any commands from
+// the following simulation frame while the previous pair is still in flight.
+struct SyncDelay {
+    bool enabled{};
+    unsigned frame{}, eye{}, calls{}, checks{}, pname{};
+    double totalMs{}, longestMs{};
+    const char* caller{};
+};
+static SyncDelay eyeDelay{}, pendingDelay{};
+static unsigned lastDelayFrame{};
+static void finishSyncDelay(){
+    if(eyeDelay.enabled){
+        eyeDelay.enabled=false;
+        if(eyeDelay.totalMs>=5. && eyeDelay.totalMs>pendingDelay.totalMs){
+            eyeDelay.checks=vaoChecks;
+            pendingDelay=eyeDelay;
+        }
+    }
+    // Defer until the GL owner has returned the context. At most one
+    // Android log line per 36 frames. No file writes or GL calls here.
+    if(pendingDelay.calls && !recording()){
+        const auto& d=pendingDelay;
+        if(!lastDelayFrame || d.frame-lastDelayFrame>=36){
+            lastDelayFrame=d.frame;
+            __android_log_print(ANDROID_LOG_INFO,"OpenXRay",
+                "* CoPVR XR_SYNC frame=%u eye=%u calls=%u totalMs=%.3f longestMs=%.3f call=%s vao=%u pname=0x%x",
+                d.frame,d.eye,d.calls,d.totalMs,d.longestMs,d.caller,d.checks,d.pname);
+        }
+        pendingDelay={};
+    }
+}
 #endif
-template<class F> static void sync(F&& fn,const char* caller=__builtin_FUNCTION()){
+template<class F> static void sync(F&& fn,const char* caller=__builtin_FUNCTION(),unsigned pname=0){
     ++synchronous;
 #ifndef COPVR_GL_SUBMIT_TEST
-    if(std::this_thread::get_id()==producer&&measureSync){
+    if(std::this_thread::get_id()==producer &&
+       (measureSync || (eyeDelay.enabled && currentFrame==Device.dwFrame))){
         const auto start=clockMs();
         queue->sync(std::forward<F>(fn));
+        const double elapsed=clockMs()-start;
+        if(!measureSync){
+            ++eyeDelay.calls;
+            eyeDelay.totalMs+=elapsed;
+            if(elapsed>eyeDelay.longestMs){
+                eyeDelay.longestMs=elapsed;
+                eyeDelay.caller=caller;
+                eyeDelay.pname=pname;
+            }
+            return;
+        }
         char msg[196];
-        std::snprintf(msg,sizeof msg,"frame=%u eye=%u call=%s wait_ms=%.6f",currentFrame,currentEye,caller,clockMs()-start);
+        std::snprintf(msg,sizeof msg,"frame=%u eye=%u call=%s wait_ms=%.6f",currentFrame,currentEye,caller,elapsed);
         profileEvent("diagnostic","batch_wait",msg);
         return;
     }
@@ -66,25 +114,75 @@ template<class P> static void emit(const P& p,void(*fn)(const void*),const void*
 
 // VBO/EBO offsets are values, not caller-owned pointer payloads. Validate each
 // newly encountered VAO on the GL owner and synchronously execute client draws.
-struct Vao {GLuint elements{};bool clientArrays{};};
-static std::unordered_map<GLuint,Vao> vaos;
+struct Vao {GLuint elements{};bool clientArrays{};unsigned enabled{};};
+static vertexarrays::ValidatedArrays<Vao> vaos;
 static GLuint vao{},arrayBuffer{};
 static void install();
 static void restore();
 static void validateVao();
+static void enableAttribute(GLuint index){
+    if(vaos.count(vao)&&(index>=32||!(vaos[vao].enabled&(1u<<index))))
+        vaos.erase(vao);
+}
+static void forgetBuffers(GLsizei n,const GLuint* buffers);
+static void deleteArrayNames(GLsizei n,const GLuint* names);
+static void forgetVertexArrays(GLsizei n,const GLuint* arrays){
+    if(n<=0||!arrays)return;
+    for(GLsizei i=0;i<n;++i){
+        if(!arrays[i])continue;
+        vaos.erase(arrays[i]);
+        if(vao==arrays[i])vao=0;
+    }
+}
 #include "gl_submit_generated.inc"
+#include "gl_submit_resources.inl"
 #include "stereo_batch_gl.inl"
 #include "batch_probe.inl"
 
+// ES 3.2 section 5.1.2: only containers bound at deletion have their
+// attachments detached. Other VAOs retain their object references, even if
+// a later glGenBuffers recycles the integer. Inspect the *actual* binding
+// on the GL owner, within the already synchronous delete. No additional
+// producer/worker round trip. Foreign callers still force a complete flush.
+static void forgetBuffers(GLsizei n,const GLuint* buffers){
+    if(n<=0||!buffers)return;
+    GLint bound{},array{};
+    native_glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&bound);
+    native_glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&array);
+    vao=GLuint(bound);
+    arrayBuffer=GLuint(array);
+    vaos.erase(vao);
+    if(vao)vaos.erase(0);
+    for(GLsizei i=0;i<n;++i)
+        if(arrayBuffer==buffers[i])arrayBuffer=0;
+}
+
+static Vao inspectVao(){
+    Vao v;
+    GLint n{};native_glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING,&n);v.elements=n;
+    native_glGetIntegerv(GL_MAX_VERTEX_ATTRIBS,&n);
+    for(GLint i=0;i<n;++i){
+        GLint on{},buffer{};
+        native_glGetVertexAttribiv(i,GL_VERTEX_ATTRIB_ARRAY_ENABLED,&on);
+        if(on){
+            if(i<32)v.enabled|=1u<<i;
+            native_glGetVertexAttribiv(i,GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING,&buffer);
+            if(!buffer)v.clientArrays=true;
+        }
+    }
+    return v;
+}
 static void validateVao(){
     if(vaos.count(vao))return;
     ++vaoChecks;
     Vao v;
-    sync([&]{GLint n{};native_glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING,&n);v.elements=n;
-        native_glGetIntegerv(GL_MAX_VERTEX_ATTRIBS,&n);
-        for(GLint i=0;i<n;++i){GLint on{},buffer{};native_glGetVertexAttribiv(i,GL_VERTEX_ATTRIB_ARRAY_ENABLED,&on);
-            if(on){native_glGetVertexAttribiv(i,GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING,&buffer);if(!buffer)v.clientArrays=true;}}
-    });vaos.emplace(vao,v);
+    sync([&]{v=inspectVao();});
+    vaos.emplace(vao,v);
+}
+static void readBindings(){
+    GLint n{};
+    native_glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&n);vao=GLuint(n);
+    native_glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&n);arrayBuffer=GLuint(n);
 }
 static bool migrate(bool toWorker){
 #ifdef COPVR_GL_SUBMIT_TEST
@@ -95,6 +193,9 @@ static bool migrate(bool toWorker){
 #endif
 }
 static bool frameStream{};
+#ifdef COPVR_GL_SUBMIT_TEST
+static bool requestResources{};
+#endif
 static bool start(){
     if(active.load())return true;
     if(!queue){queue=new Queue;install();}
@@ -102,20 +203,45 @@ static bool start(){
     queue->setCompact(compact);queue->setStreaming(ahead);recorded=payloadBytes=0;
     producer=std::this_thread::get_id();
     if(!migrate(false))return false;
-    bool okay{};const double t=clockMs();
+#ifndef COPVR_GL_SUBMIT_TEST
+    static const bool requestResources=std::strstr(Core.Params,"-copvr_queue_resources")!=nullptr;
+#endif
+    queueResources=requestResources && frameStream && ahead;
+    vaoChecks=0;
+    bool okay{},replaced{};const double t=clockMs();
     queue->sync([&]{consumer=true;pthread_setname_np(pthread_self(),"CoPVR GL submit");okay=migrate(true);
 #ifndef COPVR_GL_SUBMIT_TEST
         if(okay)traceGL::begin();
 #endif
-        workerCpuBegin=threadCpuMs();});
+        workerCpuBegin=threadCpuMs();
+        if(okay && (queueResources || resourceContext)){
+            replaced=checkResourceContext();
+            if(!resourceContext)queueResources=false;
+        }
+        if(okay && queueResources){
+            // The producer has already yielded the context. Fold its binding
+            // snapshot, including a cold VAO, into this same handoff.
+            readBindings();
+            if(!vaos.count(vao)){++vaoChecks;vaos.emplace(vao,inspectVao());}
+            arrayReserve.refill();
+        }
+    });
     if(!okay){migrate(true);return false;}
-    active.store(true);asynchronous=0;synchronous=0;copiedBytes=0;foreignCaller=false;vaoChecks=0;
+#if !defined(COPVR_GL_SUBMIT_TEST) || defined(COPVR_GL_TEST_ARRAYS)
+    if(replaced)copvr_gl_forget_static_arrays();
+#endif
+    // Publish only after initialization. A first foreign call must see the
+    // migrated owner and its fault marker must survive until retirement.
+    asynchronous=0;synchronous=0;copiedBytes=0;foreignCaller=false;
+    active.store(true,std::memory_order_release);
     // Engine VAOs persist across eyes/frames. Dispatch wrappers invalidate
     // cached descriptions whenever native control/loading code mutates them.
     // OpenXR uses blits (no VAO changes); ImGui creates/deletes its private VAO.
-    sync([]{GLint n{};native_glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&n);vao=n;
-        native_glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&n);arrayBuffer=n;});
-    validateVao();handoffMs=clockMs()-t;return true;
+    if(!queueResources){
+        sync([]{readBindings();});
+        validateVao();
+    }
+    handoffMs=clockMs()-t;return true;
 }
 static void stop(){
     if(!active.load())return;
@@ -138,7 +264,50 @@ extern "C" unsigned long long copvr_gl_submit_count()
     using namespace copvr::glsubmit;
     return (compact||ahead) ? recorded : asynchronous.load(std::memory_order_relaxed);
 }
+#ifndef COPVR_GL_SUBMIT_TEST
+void copvr::treeupload::submit(const Batch& batch){
+    using namespace copvr::glsubmit;
+    if(!recording() || std::this_thread::get_id()!=producer){
+        // The GL dispatch wrappers also serialize unexpected foreign calls.
+        batch.apply(glUniformMatrix4x3fv,glUniform4fv,glUniform2fv);
+        return;
+    }
+    // Same command stream as the draw. Do not flush the block after a tree.
+    emit(batch,[](const void* data){
+        static_cast<const Batch*>(data)->apply(native_glUniformMatrix4x3fv,native_glUniform4fv,native_glUniform2fv);
+    });
+}
+#endif
 extern "C" int copvr_gl_submit_virtual_context(){return copvr::glsubmit::recording()&&std::this_thread::get_id()==copvr::glsubmit::producer;}
+extern "C" int copvr_gl_submit_static_arrays_enabled(){
+    return copvr::glsubmit::canSubmitResources();
+}
+extern "C" unsigned copvr_gl_submit_static_array(const copvr::glsubmit::StaticArray* description){
+    using namespace copvr::glsubmit;
+    return description && canSubmitResources() ? submitStaticArray(*description) : 0;
+}
+extern "C" int copvr_gl_submit_watch_rgba(unsigned texture,unsigned width,unsigned height,const void* pixels){
+    using namespace copvr::glsubmit;
+    return canSubmitResources() && submitWatch(texture,width,height,pixels);
+}
+extern "C" unsigned copvr_gl_submit_watch_sync(unsigned texture,unsigned width,unsigned height,const void* pixels){
+    using namespace copvr::glsubmit;
+    if(!pixels || !width || !height || width>0x7fffffffu || height>0x7fffffffu)return 0;
+    const WatchUpdate d{texture,GLsizei(width),GLsizei(height),pixels};
+    if(!recording())return transferWatch(d);
+    GLuint result{};
+    sync([&]{result=transferWatch(d);});
+    return result;
+}
+extern "C" int copvr_watch_begin_write(){
+    using namespace copvr::glsubmit;
+    if(!readingWatch.load(std::memory_order_acquire))return 1;
+    // The normal XR retirement barrier is enough. An early rewrite must
+    // publish a still partial queue block and wait for its read to finish.
+    if(!recording() || std::this_thread::get_id()!=producer)return 0;
+    sync([]{});
+    return !readingWatch.load(std::memory_order_acquire);
+}
 extern "C" void copvr_gl_submit_invoke(void(*fn)(void*),void* data){
     using namespace copvr::glsubmit;
     const auto call=[&]{++invokeDepth;fn(data);--invokeDepth;};
@@ -150,8 +319,8 @@ extern "C" void copvr_gl_submit_delete_private_vertex_arrays(int n,const unsigne
     // A worker invocation blocks the producer, so its metadata cannot race.
     // Never use this API for engine VAOs or from an asynchronous worker packet.
     if(active.load()&&((consumer&&!invokeDepth)||(!consumer&&std::this_thread::get_id()!=producer)))std::terminate();
-    for(int i=0;i<n;++i){vaos.erase(ids[i]);if(vao==ids[i])vao=0;}
-    const auto remove=[&]{if(native_glDeleteVertexArrays)native_glDeleteVertexArrays(n,ids);else glDeleteVertexArrays(n,ids);};
+    forgetVertexArrays(n,ids);
+    const auto remove=[&]{if(native_glDeleteVertexArrays)deleteArrayNames(n,ids);else glDeleteVertexArrays(n,ids);};
     if(recording())sync(remove);else remove();
 }
 extern "C" void copvr_gl_submit_command(void(*fn)(const void*),const void* data,unsigned bytes){
@@ -178,11 +347,33 @@ extern "C" void copvr_gl_submit_shutdown(){
 #ifndef COPVR_GL_SUBMIT_TEST
     copvr_dual_retire();
 #endif
-    using namespace copvr::glsubmit;stop();if(queue){restore();delete queue;queue=nullptr;}vaos.clear();
+    using namespace copvr::glsubmit;
+    stop();
+    if(queue){
+        const bool sameContext=resourceContext && currentGLContext()==resourceContext;
+#if !defined(COPVR_GL_SUBMIT_TEST) || defined(COPVR_GL_TEST_ARRAYS)
+        if(resourceContext && !sameContext)copvr_gl_forget_static_arrays();
+#endif
+        arrayReserve.release(sameContext);
+        resourceContext=nullptr;
+        restore();delete queue;queue=nullptr;
+    }
+    vaos.clear();resourceCounts={};queueResources=false;
 }
 static void reportSubmittedEye(){
     using namespace copvr::glsubmit;
 #ifndef COPVR_GL_SUBMIT_TEST
+    finishSyncDelay();
+    if(queueResources && !recording() && (resourceCounts.created || resourceCounts.uploads || resourceCounts.exhausted)){
+        static unsigned lastResources{};
+        if(!lastResources || currentFrame-lastResources>=180){
+            __android_log_print(ANDROID_LOG_INFO,"OpenXRay",
+                "* CoPVR queued resources: frame=%u vaos=%u oled=%u reserveMiss=%u",
+                currentFrame,resourceCounts.created,resourceCounts.uploads,resourceCounts.exhausted);
+            lastResources=currentFrame;
+            resourceCounts={};
+        }
+    }
     if(sample){
         if(streamTrial&&currentEye==0&&copvr::profileDetailedFrame(currentFrame)){
             char msg[160];std::snprintf(msg,sizeof msg,"frame=%u enabled=%u faulted=%u draws=%llu",
@@ -261,6 +452,18 @@ extern "C" int copvr_gl_submit_begin(unsigned frame,int eye){
         }
     }
 #endif
+#ifdef COPVR_GL_SUBMIT_TEST
     (void)frame;(void)eye;return start()?1:0;
+#else
+    const bool started=start();
+    static const bool watch=std::strstr(Core.Params,"-copvr_pace_stats")!=nullptr;
+    if(started && watch && !measureSync){
+        eyeDelay={};
+        eyeDelay.enabled=true;
+        eyeDelay.frame=frame;
+        eyeDelay.eye=unsigned(eye);
+    }
+    return started?1:0;
+#endif
 }
 #endif

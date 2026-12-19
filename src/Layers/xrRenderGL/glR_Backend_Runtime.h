@@ -26,6 +26,9 @@ IC void CBackend::set_FB(GLuint FB)
 #endif
     if (FB != pFB)
     {
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+        ++copvrDepthStamp;
+#endif
         PGO(Msg("PGO:set_FB"));
         pFB = FB;
         CHK_GL(glBindFramebuffer(GL_FRAMEBUFFER, pFB));
@@ -58,6 +61,9 @@ IC void CBackend::set_ZB(GLuint ZB)
 #endif
     if (ZB != pZB)
     {
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+        ++copvrDepthStamp;
+#endif
         PGO(Msg("PGO:setZB"));
         stat.target_zb++;
         pZB = ZB;
@@ -92,6 +98,9 @@ IC void CBackend::ClearRT(GLuint rt, const Fcolor& color)
 
 IC void CBackend::ClearZB(GLuint zb, float depth)
 {
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    ++copvrDepthStamp;
+#endif
 #ifdef XR_RENDER_GLES
     if (!(pCachedFBO && pFB == pCachedFBO && pZB == zb))
     {
@@ -116,6 +125,9 @@ IC void CBackend::ClearZB(GLuint zb, float depth)
 
 IC void CBackend::ClearZB(GLuint zb, float depth, u8 stencil)
 {
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    ++copvrDepthStamp;
+#endif
 #ifdef XR_RENDER_GLES
     if (!(pCachedFBO && pFB == pCachedFBO && pZB == zb))
     {
@@ -183,6 +195,9 @@ IC bool CBackend::ClearRTRect(GLuint rt, const Fcolor& color, size_t numRects, c
 
 IC bool CBackend::ClearZBRect(GLuint zb, float depth, size_t numRects, const Irect* rects)
 {
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    ++copvrDepthStamp;
+#endif
 #ifdef XR_RENDER_GLES
     if (!(pCachedFBO && pFB == pCachedFBO && pZB == zb))
     {
@@ -568,6 +583,9 @@ IC void CBackend::set_Geometry(SGeometry* _geom)
 
 IC void CBackend::set_Scissor(const Irect* R)
 {
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    copvrScissor = R != nullptr;
+#endif
     if (R)
     {
         CHK_GL(glEnable(GL_SCISSOR_TEST));
@@ -587,6 +605,12 @@ IC void CBackend::set_Scissor(const Irect* R)
 
 IC void CBackend::SetViewport(const D3D_VIEWPORT& viewport) const
 {
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    const bool normal = viewport.TopLeftX == 0 && viewport.TopLeftY == 0 &&
+        viewport.MinDepth == 0.f && viewport.MaxDepth == 1.f;
+    copvrNormalWidth = normal ? u32(viewport.Width) : 0;
+    copvrNormalHeight = normal ? u32(viewport.Height) : 0;
+#endif
     glViewport(viewport.TopLeftX, viewport.TopLeftY, viewport.Width, viewport.Height);
     glDepthRangef(viewport.MinDepth, viewport.MaxDepth);
 }
@@ -663,6 +687,12 @@ IC void CBackend::set_ZFunc(u32 _func)
 {
     if (z_func != _func)
     {
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+        // A later writer with a non-monotone depth function can overwrite
+        // an already submitted occluder with more distant geometry.
+        if (_func != D3DCMP_LESS && _func != D3DCMP_LESSEQUAL && _func != D3DCMP_EQUAL)
+            ++copvrDepthStamp;
+#endif
         z_func = _func;
         CHK_GL(glDepthFunc(glStateUtils::ConvertCmpFunction(_func)));
     }

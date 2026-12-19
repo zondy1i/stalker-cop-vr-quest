@@ -3,6 +3,38 @@
 namespace copvr {
 struct RelcaseDispatchCounters { bool active{}; uint64_t checked{}, skipped{}, called{}; };
 inline RelcaseDispatchCounters relcaseDispatch;
+// Time only the tail of an already slow sweep. Thousands of fast no-op
+// callbacks should not pay for two clock reads each. Restrict full timing
+// to small batches like the seven-item in-game removals, never level teardown.
+struct ReleaseTail {
+    double start{}, tail{}, defaultsMs{}, overridesMs{};
+    unsigned checks{}, measured{}, overrides{};
+    template<class Clock> double begin(Clock clock) {
+        if(!start)return 0;
+        if(!tail && (++checks & 127u))return 0;
+        const double now=clock();
+        if(!tail && now-start>=8.)tail=now;
+        return tail ? now : 0.;
+    }
+    void finish(double elapsed,bool called) {
+        ++measured;
+        if(called){++overrides;overridesMs+=elapsed;}
+        else defaultsMs+=elapsed;
+    }
+};
+#if defined(XR_PLATFORM_ANDROID)
+inline thread_local ReleaseTail* releaseTail{};
+class ReleaseWindow {
+    ReleaseTail* previous;
+public:
+    ReleaseTail data{};
+    explicit ReleaseWindow(unsigned n):previous(releaseTail) {
+        releaseTail=n<=16 ? &data : nullptr;
+        if(releaseTail)data.start=profileClockMs();
+    }
+    ~ReleaseWindow(){releaseTail=previous;}
+};
+#endif
 class RelcaseBatchProfile {
     uint64_t frame_, active_, sleeping_, destroyed_, checked_, skipped_, called_;
     bool previous_;

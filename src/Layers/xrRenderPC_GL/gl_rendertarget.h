@@ -18,6 +18,9 @@ class CRenderTarget
     u32 dwWidth[R__NUM_CONTEXTS];
     u32 dwHeight[R__NUM_CONTEXTS];
     u32 dwAccumulatorClearMark;
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    bool copvrIntegratedSun{};
+#endif
 
 public:
     enum eStencilOptimizeMode
@@ -164,6 +167,9 @@ private:
     ref_geom g_combine_VP; // xy=p,zw=tc
     ref_geom g_combine_2UV;
     ref_geom g_combine_cuboid;
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    IndexStagingBuffer copvrSunIndices;
+#endif
     ref_geom g_aa_blur;
     ref_geom g_aa_AA;
     ref_shader s_combine_dbg_0;
@@ -282,7 +288,7 @@ public:
     void accum_direct_f(CBackend& cmd_list, u32 sub_phase);
     void accum_direct_lum(CBackend& cmd_list);
     void accum_direct_blend(CBackend& cmd_list);
-    void accum_direct_volumetric(u32 sub_phase, const u32 Offset, const Fmatrix& mShadow);
+    void accum_direct_volumetric(u32 sub_phase, const u32 Offset, const Fmatrix& mShadow, u32 startIndex=0);
     void accum_point(CBackend& cmd_list, light* L);
     void accum_spot(CBackend& cmd_list, light* L);
     void accum_reflected(CBackend& cmd_list, light* L);

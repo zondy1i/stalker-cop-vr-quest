@@ -9,6 +9,9 @@ R_tree::R_tree(CBackend& cmd_list_in) : cmd_list(cmd_list_in) { unmap(); }
 void R_tree::unmap()
 {
     c_m_xform_v = nullptr;
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    stereoLeftView = nullptr;
+#endif
     c_m_xform = nullptr;
     c_consts = nullptr;
     c_wave = nullptr;

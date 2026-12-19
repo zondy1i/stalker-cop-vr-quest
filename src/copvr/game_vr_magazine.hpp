@@ -3,6 +3,7 @@
 #include "game_vr_motion.hpp"
 #include "game_vr_navigation.hpp"
 #include "return_zone.hpp"
+#include "magazine_pickup.hpp"
 #include "xrGame/Actor.h"
 #include "xrGame/Inventory.h"
 #include "xrGame/WeaponMagazined.h"
@@ -83,98 +84,124 @@ inline void enforceMagazineVisibility(attachable_hud_item* hud) {
         auto& b=hud->m_model->LL_GetBoneInstance(bone);b.mTransform.scale(0,0,0);b.mRenderTransform.scale(0,0,0);
     }
 }
-struct DetachedMagazine {
-    bool held=false,armed=false;
-    copvr::ReturnZone returnZone;
+struct MagazineLoad {
     u16 weaponId=u16(-1);
     int rounds=0;
     u8 ammoType=0;
-    shared_str ammoSect;
-    shared_str profile;
+    shared_str ammoSect,profile;
+};
+struct DetachedMagazine : MagazineLoad {
+    bool held=false,armed=false;
+    copvr::ReturnZone returnZone;
+    copvr::MagazineRelease release;
     Fmatrix pose,offset;
     MotionHistory motion;
 };
 inline DetachedMagazine* detachedMagazines() { static DetachedMagazine value[2];return value; }
-struct DiscardedMagazine {
-    shared_str profile; Fmatrix pose; Fvector velocity{}; u32 until=0;
+struct DiscardedMagazine : MagazineLoad {
+    Fmatrix pose; Fvector velocity{}; u32 until=0; bool resting=false;
 };
 inline DiscardedMagazine* discardedMagazines() { static DiscardedMagazine value[24];return value; }
-inline void returnDetachedMagazineAmmo(DetachedMagazine& held, CActor* actor=nullptr) {
-    if(held.rounds<=0 || !held.ammoSect.size()) { held.rounds=0; return; }
-    if(g_pGameLevel) {
-        if(auto* obj=Level().Objects.net_Find(held.weaponId)) {
-            if(auto* w=smart_cast<CWeaponMagazined*>(obj)) {
-                w->VRReturnDetachedAmmo(held.rounds, held.ammoSect);
-                held.rounds=0;
-                return;
-            }
-        }
-        if(actor) {
-            if(auto* existing=smart_cast<CWeaponAmmo*>(actor->inventory().GetAny(held.ammoSect.c_str()))) {
-                const u16 freeSpace=existing->m_boxSize>existing->m_boxCurr?(existing->m_boxSize-existing->m_boxCurr):0;
-                const u16 addNow=u16(_min(held.rounds, int(freeSpace)));
-                existing->m_boxCurr=existing->m_boxCurr+addNow;
-                held.rounds-=int(addNow);
-            }
-            if(held.rounds>0) {
-                if(auto* active=smart_cast<CWeaponMagazined*>(actor->inventory().ActiveItem())) {
-                    active->VRReturnDetachedAmmo(held.rounds, held.ammoSect);
-                }
-            }
-        }
+inline CActor*& magazineOwner() { static CActor* actor=nullptr; return actor; }
+void creditReserve(CActor& actor, int rounds, pcstr section);
+bool magazinePouch(const Fmatrix& camera,const Fvector& palm);
+bool canPullMagazine(const CopVrControls&,const Fmatrix&,const Fvector&,int,bool);
+
+inline void stowLoad(CActor& actor,MagazineLoad& mag) {
+    if(mag.rounds>0 && mag.ammoSect.size()) {
+        const int rounds=mag.rounds;
+        mag.rounds=0;
+        creditReserve(actor,rounds,mag.ammoSect.c_str());
     }
-    held.rounds=0;
 }
-inline void spawnFallingMagazine(const shared_str& profile, const Fmatrix& pose, const Fvector& velocity) {
+inline void clearMagazineHand(int side) {
+    detachedMagazines()[side]=DetachedMagazine{};
+    claimedHands()[side]=occupiedHands()[side]=false;
+    heldObjectRadius()[side]=0;
+}
+inline void spawnFallingMagazine(CActor& actor,const MagazineLoad& load,const Fmatrix& pose,const Fvector& velocity) {
     auto objects=discardedMagazines(); int index=0;
     for(int i=1;i<24;++i) if(objects[i].until<objects[index].until) index=i;
     auto& object=objects[index];
-    object.profile=profile; object.pose=pose; object.velocity=velocity;
-    object.until=Device.dwTimeGlobal+30000;
+    // Pool pressure must never silently discard the contents of a live magazine.
+    if(object.until) stowLoad(actor,object);
+    static_cast<MagazineLoad&>(object)=load;
+    object.pose=pose; object.velocity=velocity; object.resting=false;
+    object.until=Device.dwTimeGlobal+(object.rounds?120000u:30000u);
 }
-inline void discardMagazine(int side,bool throwing,CActor* actor=nullptr) {
-    auto& held=detachedMagazines()[side];
-    if(!held.held) return;
-    returnDetachedMagazineAmmo(held, actor);
-    spawnFallingMagazine(held.profile, held.pose, throwing?held.motion.throwLinear():Fvector().set(0,0,0));
-    held=DetachedMagazine{}; occupiedHands()[side]=false;heldObjectRadius()[side]=0;
-}
-inline void resetDetachedMagazines() {
+inline void resetDetachedMagazines(CActor* saveOwner=nullptr) {
+    // At save/level transition, settle temporary loads into the normal inventory.
+    // On teardown do NOT send events to stale weapon IDs or the next actor.
     for(int side=0;side<2;++side) {
-        if(detachedMagazines()[side].held) {
-            returnDetachedMagazineAmmo(detachedMagazines()[side], nullptr);
-            occupiedHands()[side]=false;heldObjectRadius()[side]=0;
+        auto& held=detachedMagazines()[side];
+        if(held.held) {
+            if(saveOwner) stowLoad(*saveOwner,held);
+            clearMagazineHand(side);
         }
-        detachedMagazines()[side]=DetachedMagazine{};
+        held.armed=false;
     }
-    for(int i=0;i<24;++i) discardedMagazines()[i].until=0;
+    for(int i=0;i<24;++i) {
+        auto& drop=discardedMagazines()[i];
+        if(drop.until && saveOwner) stowLoad(*saveOwner,drop);
+        drop=DiscardedMagazine{};
+    }
+    magazineOwner()=nullptr;
+}
+inline bool recoverMagazine(CActor& actor, int side, const Fmatrix& aim,const Fvector& palm,bool remote) {
+    auto* drops=discardedMagazines();
+    int best=-1;
+    float score=2.f;
+    for(int i=0;i<24;++i) {
+        auto& drop=drops[i];
+        if(!drop.until || drop.until<=Device.dwTimeGlobal || drop.weaponId==u16(-1)) continue;
+        Fvector delta;delta.sub(drop.pose.c,palm);
+        const float distance=delta.magnitude();
+        const float rank=copvr::magazinePickRank(distance,delta.dotproduct(aim.k),remote);
+        if(rank>=score) continue;
+        if(distance>.035f) {
+            delta.div(distance);
+            collide::rq_result hit;
+            if(Level().ObjectSpace.RayPick(palm,delta,distance-.025f,collide::rqtBoth,hit,&actor)) continue;
+        }
+        score=rank; best=i;
+    }
+    if(best<0) return false;
+    auto& drop=drops[best]; auto& held=detachedMagazines()[side];
+    static_cast<MagazineLoad&>(held)=drop;
+    held.held=true;held.armed=false;held.motion.reset();held.returnZone={};held.release={};
+    held.pose=drop.pose;held.pose.c=palm;
+    Fmatrix handPose=aim,inv;handPose.c=palm;inv.invert(handPose);
+    held.offset.mul_43(inv,held.pose);
+    drop=DiscardedMagazine{};
+    claimedHands()[side]=occupiedHands()[side]=true;heldObjectRadius()[side]=.045f;
+    pulse(side,.42f,40);
+    return true;
 }
 inline void updateDetachedMagazines(CActor& actor,const CopVrControls& controls,const Fmatrix& camera,bool allowed,bool secondaryActive) {
-    static CActor* owner=nullptr;static u32 previousTime=0;
+    auto& owner=magazineOwner();static u32 previousTime=0;
     static copvr::ButtonEdges releaseEdges;
     static WeaponGrabHover::Kind prevHoverKind=WeaponGrabHover::None;
     if(owner!=&actor||Device.dwTimeGlobal<previousTime) {
-        for(int i=0;i<2;++i) {
-            if(detachedMagazines()[i].held) {
-                returnDetachedMagazineAmmo(detachedMagazines()[i], &actor);
-                occupiedHands()[i]=false;
-            }
-            detachedMagazines()[i]=DetachedMagazine{};
-        }
-        for(int i=0;i<24;++i) discardedMagazines()[i].until=0;
+        resetDetachedMagazines(owner==&actor?&actor:nullptr);
         owner=&actor; releaseEdges={}; prevHoverKind=WeaponGrabHover::None;
     }
     previousTime=Device.dwTimeGlobal;
     const float dt=_min(.05f,Device.fTimeDelta);
     for(int i=0;i<24;++i) {
         auto& object=discardedMagazines()[i];
-        if(!object.until||object.until<=Device.dwTimeGlobal) { object.until=0;continue; }
-        if(!allowed) continue;
+        if(!object.until) continue;
+        if(object.until<=Device.dwTimeGlobal) {
+            stowLoad(actor,object);
+            object=DiscardedMagazine{};
+            continue;
+        }
+        if(!allowed || object.resting) continue;
         object.velocity.y-=9.81f*dt; Fvector delta;delta.mul(object.velocity,dt);float distance=delta.magnitude();
         if(distance>.00001f) {
             Fvector direction=delta;direction.div(distance);collide::rq_result hit;
             if(Level().ObjectSpace.RayPick(object.pose.c,direction,distance+.015f,collide::rqtStatic,hit,&actor)) {
                 object.pose.c.mad(direction,_max(0.f,hit.range-.015f));object.velocity.set(0,0,0);
+                object.resting=direction.y<-.99f;
             } else object.pose.c.add(delta);
         }
     }
@@ -191,8 +218,11 @@ inline void updateDetachedMagazines(CActor& actor,const CopVrControls& controls,
             Fvector local,visualCenter; Fmatrix magazineDelta;
             const bool hasFrame=magazineFrame(weapon,magazineDelta,local,visualCenter);
             const shared_str magProf=weapon->VRMagazineProfile();
-            if(weapon->VRRemoveMagazine()) {
-                if(hasFrame) {
+            MagazineLoad load;
+            load.profile=magProf; load.weaponId=weapon->ID();
+            const bool physical=hasFrame&&magProf.size();
+            if(physical ? weapon->VRRemoveMagazine(&load.rounds,&load.ammoType,&load.ammoSect) : weapon->VRRemoveMagazine()) {
+                if(physical) {
                     Fmatrix dropPose;
                     dropPose.mul_43(hud->m_item_transform, magazineDelta);
                     dropPose.c=visualCenter;
@@ -201,7 +231,7 @@ inline void updateDetachedMagazines(CActor& actor,const CopVrControls& controls,
                     if(dropVel.square_magnitude()>1e-4f) dropVel.normalize();
                     else dropVel.set(0.f,1.f,0.f);
                     dropVel.mul(-0.95f); // Crisp downward pop out of the magwell!
-                    spawnFallingMagazine(magProf, dropPose, dropVel);
+                    spawnFallingMagazine(actor,load,dropPose,dropVel);
                 }
                 if(usesCloseGrip(weapon)) resetSupportGrip();
                 actor.inventory().Action(kWPN_FIRE,CMD_STOP);
@@ -283,7 +313,13 @@ inline void updateDetachedMagazines(CActor& actor,const CopVrControls& controls,
         auto& held=detachedMagazines()[side];Fmatrix pose;Fvector grip;
         const bool tracked=allowed&&hand(controls,side,camera,pose,grip);
         if(held.held) {
-            if(!tracked) { discardMagazine(side,false,&actor);continue; }
+            if(!tracked) {
+                held.release.gap();
+                held.motion.reset();
+                held.returnZone={};
+                claimedHands()[side]=occupiedHands()[side]=true;
+                continue;
+            }
             pose.c=trackedPalm(pose,grip,side);
             held.pose.mul_43(pose,held.offset);
             auto raw=unsmoothedHandPose(pose,camera,side);held.motion.update(raw,Device.fTimeDelta);
@@ -292,27 +328,41 @@ inline void updateDetachedMagazines(CActor& actor,const CopVrControls& controls,
             // A palm can start far from that centre, especially on close grips.
             Fmatrix delta;
             Fvector local,centre;
-            if(side==secondaryHand()&&weapon&&weapon->VRPhysicalMagazine()&&!weapon->VRMagazinePresent()&&
+            if(side!=primaryHand()&&weapon&&weapon->VRPhysicalMagazine()&&!weapon->VRMagazinePresent()&&
                 held.profile==weapon->VRMagazineProfile()&&
                 hud&&hud->m_parent_hud_item==weapon&&magazineFrame(weapon,delta,local,centre)) {
                 if(controls.hands[side].squeeze>=.25f && held.returnZone.update(held.pose.c.distance_to(centre))) {
                     actor.inventory().Action(kWPN_FIRE,CMD_STOP);
                     if(weapon->VRInsertDetachedMagazine(held.rounds, held.ammoType, held.ammoSect)) {
                         const int insertedRounds=held.rounds;
-                        held=DetachedMagazine{}; occupiedHands()[side]=false; heldObjectRadius()[side]=0;
+                        clearMagazineHand(side);
                         pulse(side,.45f,45);
                         Msg("* CoPVR: detached magazine re-inserted weapon=%u rounds=%d",weapon->ID(),insertedRounds);
                         continue;
                     }
                 }
             } else held.returnZone={};
-            if(controls.hands[side].squeeze<.25f) { discardMagazine(side,true,&actor);pulse(side,.25f,25); }
+            if(held.release.released(controls.hands[side].squeeze,controls.timestampMs)) {
+                if(magazinePouch(camera,pose.c)) stowLoad(actor,held);
+                else spawnFallingMagazine(actor,held,held.pose,held.motion.throwLinear());
+                clearMagazineHand(side);
+                pulse(side,.25f,25);
+            }
             continue;
         }
         if(!tracked) { held.armed=false;continue; }
         if(controls.hands[side].squeeze<.25f) held.armed=true;
         const bool pressed=held.armed&&controls.hands[side].squeeze>.7f;
         if(pressed) held.armed=false;
+        if(pressed && !occupiedHands()[side] && !claimedHands()[side] &&
+            !(side==primaryHand() && actor.inventory().ActiveItem()) &&
+            !(side==secondaryHand() && (secondaryActive || supportGrip().active() || hover.kind!=WeaponGrabHover::None)) &&
+            !manipulatingWeapon()) {
+            const Fvector palm=trackedPalm(pose,grip,side);
+            const bool remote=copvr::preference(copvr::MagazineReach) &&
+                canPullMagazine(controls,camera,palm,side,weapon!=nullptr);
+            if(recoverMagazine(actor,side,pose,palm,remote)) continue;
+        }
         if(!pressed||weaponHold().detached()||side!=secondaryHand()||secondaryActive||occupiedHands()[side]||claimedHands()[side]||
             !weapon||!weapon->VRPhysicalMagazine()||!weapon->VRMagazinePresent()||!hud||hud->m_parent_hud_item!=weapon) continue;
         // Obey Boneworks hover arbitration: only pull magazine when hover selected Magazine!

@@ -3,6 +3,7 @@
 #if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
 #include "copvr/suite_clock.hpp"
 #include "copvr/temporal_api.hpp"
+#include "copvr/tile_post.hpp"
 #include <vector>
 #endif
 extern "C" int copvr_motion_view_index();
@@ -425,6 +426,21 @@ void CRenderTarget::phase_combine()
     // RImplementation.rmNormal();
     // u_setrt(rt_Generic_1,0,0,get_base_zb());
 
+    // Choose the final target before drawing distortion. Complex PP and
+    // menu paths must keep their separate distortion mask in Generic1.
+    BOOL PP_Complex = u_need_PP();
+    if (_menu_pp)
+        PP_Complex = FALSE;
+    if (!strstr(Core.Params, "-copvr"))
+        PP_Complex = TRUE;
+#ifdef XR_RENDER_GLES
+    GLuint tilePostProgram{};
+#if defined(XR_PLATFORM_ANDROID)
+    SPass* tilePostPass{};
+    ref_ctable tilePostConstants;
+#endif
+#endif
+
     // Distortion filter
     auto& dsgraph = RImplementation.get_imm_context();
     BOOL bDistort = RImplementation.o.distortion_enabled; // This can be modified
@@ -435,8 +451,33 @@ void CRenderTarget::phase_combine()
         {
             copvr::RendererProfilePass distortionTiming("distortion", copvr_motion_view_index(), Device.dwFrame);
             PIX_EVENT(render_distort_objects);
-            u_setrt(RCache, rt_Generic_1_r, nullptr, nullptr, rt_MSAADepth); // Now RT is a distortion mask
-            RCache.ClearRT(rt_Generic_1_r, color_rgba(127, 127, 0, 127));
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+            extern GLuint copvrPrepareTilePost(SPass*, ref_ctable&);
+            static const bool requestTilePost = strstr(Core.Params, "-copvr_tile_post") != nullptr;
+            if (requestTilePost && copvrVr && !copvrQuest2 && copvrBloomOff && !_menu_pp && !PP_Complex &&
+                !RImplementation.o.msaa && RImplementation.o.gbuffer_opt && !ps_r2_ls_flags.test(R2FLAG_AA) &&
+                mode == 3 && copvrLightExtentSupported() &&
+                rt_MSAADepth._get() == rt_Base_Depth._get() &&
+                rt_Generic_0_r._get() == rt_Generic_0._get() && rt_Generic_1_r._get() == rt_Generic_1._get() &&
+                copvr::tilepost::matchingViews(resolveEye, Device.dwWidth, Device.dwHeight,
+                    rt_Base[HW.CurrentBackBuffer]._get(), rt_Generic_0._get(), rt_Generic_1._get(),
+                    rt_Position._get(), rt_MSAADepth._get()) &&
+                rt_Generic_1->fmt == D3DFMT_A8R8G8B8 && s_combine->E[4] && s_combine->E[4]->passes.size() == 1)
+            {
+                tilePostPass = s_combine->E[4]->passes[0]._get();
+                tilePostProgram = copvrPrepareTilePost(tilePostPass, tilePostConstants);
+            }
+            if (tilePostProgram)
+            {
+                u_setrt(RCache, Device.dwWidth, Device.dwHeight, get_base_rt(), 0, 0, get_base_zb());
+                RCache.ClearRT(get_base_rt(), color_rgba(127, 127, 0, 127));
+            }
+            else
+#endif
+            {
+                u_setrt(RCache, rt_Generic_1_r, nullptr, nullptr, rt_MSAADepth);
+                RCache.ClearRT(rt_Generic_1_r, color_rgba(127, 127, 0, 127));
+            }
             RCache.set_CullMode(CULL_CCW);
             RCache.set_Stencil(FALSE);
             RCache.set_ColorWriteEnable();
@@ -449,16 +490,6 @@ void CRenderTarget::phase_combine()
     }
 
     RCache.set_Stencil(FALSE);
-
-    // PP enabled ?
-    //	Render to RT texture to be able to copy RT even in windowed mode.
-    BOOL PP_Complex = u_need_PP();
-    if (_menu_pp)
-        PP_Complex = FALSE;
-
-    // HOLGER - HACK (skip in CoPVR standalone: avoids 2 full-screen RT passes per frame when no PP effect is active)
-    if (!strstr(Core.Params, "-copvr"))
-        PP_Complex = TRUE;
 
     // Combine everything + perform AA
     if (RImplementation.o.msaa)
@@ -476,8 +507,9 @@ void CRenderTarget::phase_combine()
             u_setrt(RCache, Device.dwWidth, Device.dwHeight, get_base_rt(), 0, 0, get_base_zb());
     }
 #ifdef XR_RENDER_GLES
-    // combine_2 overwrites 100% of color0 with an opaque fullscreen quad: tell Adreno TBDR not to GMEM-load previous eye color.
-    if (RCache.get_FB() != 0)
+    // The fetch variant needs the mask just rendered into color0. Only
+    // the separate-mask variant can discard previous attachment contents.
+    if (!tilePostProgram && RCache.get_FB() != 0)
     {
         const GLenum invColor = GL_COLOR_ATTACHMENT0;
         glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &invColor);
@@ -562,7 +594,17 @@ void CRenderTarget::phase_combine()
         const bool testPost=(series.mode&8)&&series.frame==Device.dwFrame&&view>=0&&view<2;
         const bool variant=testPost&&bDistort&&!RImplementation.o.msaa&&!ps_r2_ls_flags.test(R2FLAG_AA)&&
             copvrSuiteBindPost(s_combine->E[4]->passes[0]._get());
-        if(!variant)
+        if (tilePostProgram)
+        {
+            RCache.set_multiview_pass(tilePostPass, tilePostProgram, tilePostConstants._get());
+            static bool reported = false;
+            if (!reported)
+            {
+                Msg("* CoPVR tile post active: %ux%u eye=%d", Device.dwWidth, Device.dwHeight, view);
+                reported = true;
+            }
+        }
+        else if(!variant)
 #endif
         if (!RImplementation.o.msaa)
         {
@@ -590,7 +632,11 @@ void CRenderTarget::phase_combine()
             rt_MSAADepth->layered.storage()))
             spatialAA=false;
 #endif
-        RCache.set_c("copvr_post_aa",spatialAA?1.f:0.f,0.f,0.f,0.f);
+        float skipBloom=0.f;
+#ifdef XR_RENDER_GLES
+        if(copvrBloomOff && !RImplementation.o.msaa)skipBloom=1.f;
+#endif
+        RCache.set_c("copvr_post_aa",spatialAA?1.f:0.f,skipBloom,0.f,0.f);
         static unsigned aaReported=0;
         const unsigned aaVariant=(ps_r2_ls_flags.test(R2FLAG_AA)?2u:0u)+(bDistort?1u:0u);
         if(std::getenv("COPVR_PROFILE_DIR")&&!(aaReported&(1u<<aaVariant)))

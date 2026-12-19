@@ -16,7 +16,7 @@ class RendererProfilePass {
     bool active_{};
 public:
     RendererProfilePass(const char* stage,int view,uint64_t frame,bool gpu=true):trace_(rendererTrace()),frame_(frame) {
-        if(!profileDetailedFrame(frame)||!trace_.enabled())return;
+        if(!profileMayRecord()||!profileDetailedFrame(frame)||!trace_.enabled())return;
         active_=true;
         const char* names[]={"eye0.","eye1.","optic0.","optic1."};
         name_=std::string(view>=0&&view<4?names[view]:"other.")+stage;

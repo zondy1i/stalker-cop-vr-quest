@@ -7,6 +7,9 @@
 #include "xrCore/xrPool.h"
 #include "DetailFormat.h"
 #include "DetailModel.h"
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+#include "copvr/grass_uniform_batch.hpp"
+#endif
 
 namespace xray::render::RENDER_NAMESPACE
 {
@@ -158,6 +161,9 @@ public:
 
     DetailVec objects;
     vis_list m_visibles[3]; // 0=still, 1=Wave1, 2=Wave2
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    copvr::GrassRows<Fvector4> m_grassRows[3];
+#endif
 
 #ifndef _EDITOR
     xrXRC xrc;

@@ -125,14 +125,17 @@ void CDetailManager::hw_Render_dump(CBackend& cmd_list, const Fvector4& consts, 
 #if defined(XR_PLATFORM_ANDROID)
     // Only the main view's first, animated pass. The second eye shares
     // these world transforms. Shadow/point-light lists must not be replayed.
-    const bool captureWind=!bounds && !lod_id && var_id && copvr_temporal_collecting(Device.dwFrame) &&
+    const bool captureWind=!bounds && !lod_id && var_id && copvr_temporal_collecting_wind(Device.dwFrame) &&
         std::memcmp(&cmd_list.xforms.m_v,&Device.mView,sizeof(Fmatrix))==0;
 #endif
     const double profileStart=profiled?copvr::profileClockMs():0.;
     double uploadMs=0.,drawMs=0.;
     u64 uploadedInstances=0,uploadedBatches=0,actualUniformCalls=0;
-    R_ASSERT2(hw_BatchSize>0&&hw_BatchSize<=copvr::GrassUniformBatch<Fvector4>::maxInstances,
+    R_ASSERT2(hw_BatchSize>0&&hw_BatchSize<=copvr::GrassPairs<Fvector4>::capacity,
         "Grass batch must match pre-expanded geometry capacity");
+    const auto ordinaryLimit = std::min<size_t>(hw_BatchSize,61);
+    static shared_str strGrassPairs("copvrGrassPairs");
+    static shared_str strExpanded("copvrExpanded");
 #endif
     static shared_str strConsts("consts");
     static shared_str strWave("wave");
@@ -181,6 +184,13 @@ void CDetailManager::hw_Render_dump(CBackend& cmd_list, const Fvector4& consts, 
                 cmd_list.set_c(strXForm, Device.mFullTransform);
 
                 ref_constant constArray = cmd_list.get_c(strArray);
+#ifdef XR_RENDER_GLES
+                // Select by the linked shader, including after a compile
+                // fallback. Bounded light passes may use the ordinary array.
+                const bool pairs = !constArray;
+                if (pairs)
+                    constArray = cmd_list.get_c(strGrassPairs);
+#endif
                 VERIFY(constArray);
 
                 //u32			c_base				= x_array->vs.index;
@@ -198,15 +208,21 @@ void CDetailManager::hw_Render_dump(CBackend& cmd_list, const Fvector4& consts, 
                 VERIFY(c_storage);*/
 
 #ifdef XR_RENDER_GLES
-                copvr::GrassUniformBatch<Fvector4> batch(hw_BatchSize);
-                const auto flushBatch=[&](const Fvector4* rows,std::size_t instances) {
+                copvr::GrassUniformBatch<Fvector4> batch(ordinaryLimit);
+                bool formatSet = false;
+                const auto flushBatch=[&](const Fvector4* rows,std::size_t instances,const Fvector4* prepared=nullptr) {
                     const auto uploadsBefore=profiled?g_uniformShadow.BulkUploadCount():0;
                     const double uploadStart=profiled?copvr::profileClockMs():0.;
-                    cmd_list.set_ca(&*constArray,0,rows,u32(instances*4));
+                    if (pairs && !formatSet) {
+                        // The format is fixed throughout this object/pass.
+                        cmd_list.set_c(strExpanded,prepared ? 0.f : 1.f,0.f,0.f,0.f);
+                        formatSet=true;
+                    }
+                    cmd_list.set_ca(&*constArray,0,prepared ? prepared : rows,u32(instances*(prepared ? 2 : 4)));
 #if defined(XR_PLATFORM_ANDROID)
-                    if(captureWind && iPass==0 && hw_Geom->vb_stride==20)
+                    if(captureWind && rows && iPass==0 && hw_Geom->vb_stride==20)
                         copvr_temporal_grass(Device.dwFrame,var_id,&wave.x,&wind.x,&consts.x,
-                            hw_Geom->vb,hw_Geom->ib,vOffset,iOffset,Object.number_indices,&rows[0].x,u32(instances));
+                            hw_Geom->vb,hw_Geom->ib,vOffset,iOffset,Object.number_indices,&rows->x,u32(instances));
 #endif
                     const double drawStart=profiled?copvr::profileClockMs():0.;
                     if(profiled)actualUniformCalls+=g_uniformShadow.BulkUploadCount()-uploadsBefore;
@@ -220,6 +236,17 @@ void CDetailManager::hw_Render_dump(CBackend& cmd_list, const Fvector4& consts, 
                         uploadedInstances+=instances;++uploadedBatches;
                     }
                 };
+#if defined(XR_PLATFORM_ANDROID)
+                // Point/spot lights filter individual cells against their
+                // own sphere. They still need the original bounded walk.
+                // A custom AppSW launch can request both flags. Its motion
+                // capture needs the original four rows and 61-instance limit.
+                if (!bounds && pairs && !captureWind && m_grassRows[var_id].drawPairs(O,hw_BatchSize,
+                    [&](const Fvector4* data,std::size_t n){flushBatch(nullptr,n,data);}))
+                    continue;
+                if (!bounds && m_grassRows[var_id].draw(O,ordinaryLimit,flushBatch))
+                    continue;
+#endif
 #else
                 u32 dwBatch = 0;
 #endif

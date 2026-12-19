@@ -12,6 +12,15 @@
 #include <atomic>
 
 namespace copvr {
+// Android sets its launch environment after loading libmain. Do not cache
+// a negative probe from a global constructor. Refresh on each engine frame,
+// so disabled CPU spans skip their per-object environment lookups.
+#if defined(__ANDROID__) || defined(COPVR_PROFILE_GATE_TEST)
+inline std::atomic<bool> profileFrameDisabled{false};
+inline bool profileMayRecord() { return !profileFrameDisabled.load(std::memory_order_relaxed); }
+#else
+inline bool profileMayRecord() { return true; }
+#endif
 inline double profileClockMs() {
 #if defined(_WIN32)
     LARGE_INTEGER t,f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f);
@@ -29,6 +38,7 @@ class ProfileTrace {
     double lastFlushMs_{};
     mutable std::mutex mutex_;
     bool open() const {
+        if(!profileMayRecord())return false;
         if(initialized_.load(std::memory_order_acquire))return file_!=nullptr;
         // Android sets this AFTER loading libmain.so. Global constructors must
         // not permanently disable tracing before Activity.getArguments runs.
@@ -62,12 +72,12 @@ public:
     }
 };
 class ProfileSpan {
-    ProfileTrace& trace_; const char* stage_; uint64_t frame_; double start_{};
+    ProfileTrace* trace_; const char* stage_; uint64_t frame_; double start_{};
 public:
-    ProfileSpan(ProfileTrace& trace,const char* stage,uint64_t frame):trace_(trace),stage_(stage),frame_(frame) {
-        if(trace_.enabled())start_=profileClockMs();
+    ProfileSpan(ProfileTrace& trace,const char* stage,uint64_t frame):trace_(trace.enabled()?&trace:nullptr),stage_(stage),frame_(frame) {
+        if(trace_)start_=profileClockMs();
     }
-    ~ProfileSpan(){if(trace_.enabled())trace_.record(stage_,frame_,start_,profileClockMs()-start_);}
+    ~ProfileSpan(){if(trace_)trace_->record(stage_,frame_,start_,profileClockMs()-start_);}
 };
 
 inline unsigned profileDetailStride() {
@@ -118,21 +128,25 @@ public:
         profileCsvCell(events_,name);std::fputc(',',events_);profileCsvCell(events_,detail);std::fputc('\n',events_);std::fflush(events_);
     }
     void begin(uint64_t frame) {
-        if(!std::getenv("COPVR_PROFILE_DIR"))return;
+        const char* directory=std::getenv("COPVR_PROFILE_DIR");
+#if defined(__ANDROID__) || defined(COPVR_PROFILE_GATE_TEST)
+        profileFrameDisabled.store(!directory || !*directory,std::memory_order_relaxed);
+#endif
+        if(!directory || !*directory)return;
         const std::lock_guard<std::mutex> lock(mutex_);if(!open())return;
         frame_=frame;start_=profileClockMs();interval_=previous_?start_-previous_:0.;previous_=start_;
         calls_=polygons_=states_=views_=0;focused_=rendered_=false;mode_="loading";
     }
     void state(const char* mode,bool focused,bool rendered) {
-        if(!std::getenv("COPVR_PROFILE_DIR"))return;
+        if(!profileMayRecord()||!std::getenv("COPVR_PROFILE_DIR"))return;
         const std::lock_guard<std::mutex> lock(mutex_);mode_=mode;focused_=focused;rendered_=rendered;
     }
     void counters(unsigned calls,unsigned polygons,unsigned states) {
-        if(!std::getenv("COPVR_PROFILE_DIR"))return;
+        if(!profileMayRecord()||!std::getenv("COPVR_PROFILE_DIR"))return;
         const std::lock_guard<std::mutex> lock(mutex_);calls_+=calls;polygons_+=polygons;states_+=states;++views_;
     }
     void end() {
-        if(!std::getenv("COPVR_PROFILE_DIR"))return;
+        if(!profileMayRecord()||!std::getenv("COPVR_PROFILE_DIR"))return;
         const std::lock_guard<std::mutex> lock(mutex_);if(!frames_||!frame_)return;
         std::fprintf(frames_,"%llu,%llu,%.6f,%.6f,%.6f,%s,%u,%u,%u,%u,%u,%u,%s,%u\n",
             static_cast<unsigned long long>(frame_),static_cast<unsigned long long>(frame_),start_,interval_,profileClockMs()-start_,

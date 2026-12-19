@@ -10,6 +10,7 @@
 #include "game_vr_fullbody_ik.hpp"
 #include "game_vr_pda_render.hpp"
 #include "game_vr_zone_render.hpp"
+#include "hud_materials.hpp"
 #include "vr_bridge_api.h"
 #include "xrEngine/Environment.h"
 #include "xrEngine/IGame_Persistent.h"
@@ -51,8 +52,7 @@ inline const WatchRigSettings& watchRigSettings() {
 }
 
 inline void renderCasioWatchMesh(const Fmatrix& watchPose, float scale, float lit, bool skipStaticStrap = false) {
-    static ui_shader watchShader;
-    if (!watchShader->inited()) watchShader->create("copvr_watch", "$null");
+    auto& watchShader = copvr::HudMaterials<ui_shader>::watch();
 
     Fvector sunDir; sunDir.set(0.35f, 0.85f, 0.38f);
     Fvector envAmb; envAmb.set(0.42f, 0.44f, 0.46f);
@@ -175,8 +175,7 @@ inline void renderCasioWatchMesh(const Fmatrix& watchPose, float scale, float li
 
 // Recessed dark glass backdrop in 3D so the bezel cavity always looks solid even at grazing angles
 inline void renderWatchGlassBackdrop(const Fmatrix& watchPose, float scale, float lit) {
-    static ui_shader uiShader;
-    if (!uiShader->inited()) uiShader->create("copvr_watch_ui", "$null");
+    auto& uiShader = copvr::HudMaterials<ui_shader>::glass();
 
     const float hw = copvr_watch_mesh::kScreenHalfW * 1.11f;
     const float hh = copvr_watch_mesh::kScreenHalfH * 1.12f;
@@ -516,7 +515,13 @@ inline void renderWristGadgets(CActor& actor, const Fmatrix& camera) {
 #endif
         if (lookDot > 0.06f) {
             const auto curState = collectWatchState(actor, lit);
-            if (!hasRendered || !(curState == prevState)) {
+            bool redraw = !hasRendered || !(curState == prevState);
+#if defined(XR_PLATFORM_ANDROID)
+            // A queued upload can only read this static canvas. Normally
+            // DoRender() has already retired the entire previous pair.
+            if (redraw) redraw = copvr_watch_begin_write() != 0;
+#endif
+            if (redraw) {
 #if defined(XR_PLATFORM_ANDROID)
                 if (trial) {
                     const double begin = copvr::profileClockMs();
@@ -595,10 +600,14 @@ inline void renderWristGadgets(CActor& actor, const Fmatrix& camera) {
 
     // Draw per-pixel Z-buffer depth-tested 3D OLED quad whenever occluded (or at grazing angles)
     if (lookDot > 0.06f && !useTimeWarpQuad && hasRendered) {
-        if (copvr_watch_upload_rgba(canvas.data(), copvr_watch_oled::kSize, copvr_watch_oled::kSize, texNeedsUpload ? 1 : 0)) {
+#if defined(XR_PLATFORM_ANDROID)
+        const auto uploadCanvas = copvr_watch_upload_static_rgba;
+#else
+        const auto uploadCanvas = copvr_watch_upload_rgba;
+#endif
+        if (uploadCanvas(canvas.data(), copvr_watch_oled::kSize, copvr_watch_oled::kSize, texNeedsUpload ? 1 : 0)) {
             texNeedsUpload = false;
-            static ui_shader oledShader;
-            if (!oledShader->inited()) oledShader->create("copvr_wrist", "$user$copvr_watch_oled");
+            auto& oledShader = copvr::HudMaterials<ui_shader>::oled();
 
             const float hw = copvr_watch_mesh::kScreenHalfW * 1.11f;
             const float hh = copvr_watch_mesh::kScreenHalfH * 1.12f;

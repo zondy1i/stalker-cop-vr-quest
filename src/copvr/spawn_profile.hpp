@@ -20,6 +20,7 @@ class SpawnProfileTrace {
 public:
     ~SpawnProfileTrace() { if(file_)std::fclose(file_); }
     bool enabled() {
+        if(!profileMayRecord())return false;
         const char* dir=std::getenv("COPVR_PROFILE_DIR");
         if(!dir||!*dir)return false;
 #if defined(_WIN32)
@@ -39,7 +40,7 @@ public:
     }
     uint64_t nextSequence() { return ++sequence_; }
     void flushIfDue() {
-        if(!std::getenv("COPVR_PROFILE_DIR"))return;
+        if(!profileMayRecord()||!std::getenv("COPVR_PROFILE_DIR"))return;
         const std::lock_guard<std::mutex> lock(mutex_);
         const double now=profileClockMs();
         if(file_&&now-lastFlush_>=1000.) { std::fflush(file_);lastFlush_=now; }

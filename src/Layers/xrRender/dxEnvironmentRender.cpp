@@ -341,6 +341,16 @@ void dxEnvironmentRender::RenderClouds(CEnvironment& env)
     RCache.set_Geometry(clouds_geom);
     RCache.set_Shader(clouds_sh);
     RCache.set_Textures(&clouds_r_textures);
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    if (canReuseClouds)
+    {
+        const bool same = clouds_r_textures.size() >= 2 &&
+            clouds_r_textures[0].first == tclouds0_tstage && clouds_r_textures[1].first == tclouds1_tstage &&
+            clouds_r_textures[0].second && clouds_r_textures[0].second._get() == clouds_r_textures[1].second._get();
+        static const shared_str pair("copvrCloudPair");
+        RCache.set_c(pair, same ? 1.f : 0.f, 0.f, 0.f, 0.f);
+    }
+#endif
     RCache.Render(D3DPT_TRIANGLELIST, v_offset, 0, env.CloudsVerts.size(), i_offset, env.CloudsIndices.size() / 3);
 
     RImplementation.rmNormal(RCache);
@@ -389,6 +399,14 @@ void dxEnvironmentRender::OnDeviceCreate()
     }
 
     const bool r2 = RImplementation.GenerationIsR2OrHigher();
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    const auto& clouds_pass = clouds_sh->E[0]->passes[0];
+    canReuseClouds = clouds_constants && clouds_constants->get("copvrCloudPair")._get() &&
+        clouds_constants->get(c_sclouds0)._get() && clouds_constants->get(c_sclouds1)._get() &&
+        clouds_pass->state && clouds_pass->state->state_code.matchesSampler(tclouds0_tstage, tclouds1_tstage);
+    if (strstr(Core.Params,"-copvr_cloud_pairs"))
+        Msg("* CoPVR cloud pair: shared sampler settings=%u", unsigned(canReuseClouds));
+#endif
     tonemap_tstage_2sky = sh_2sky->E[0]->passes[0]->T->find_texture_stage(r2_RT_luminance_cur, r2);
     tonemap_tstage_clouds = clouds_sh->E[0]->passes[0]->T->find_texture_stage(r2_RT_luminance_cur, r2);
 }

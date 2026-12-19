@@ -114,7 +114,11 @@ inline void ejectInternalShells(CWeaponMagazined& gun) {
     for(int chamber=0;chamber<2;++chamber)if(mask&(1u<<chamber)) {
         auto objects=discardedMagazines();int index=0;
         for(int i=1;i<24;++i)if(objects[i].until<objects[index].until)index=i;
-        auto& shell=objects[index];shell.profile="internal_round_12g";
+        // Spent hulls are cosmetic. Never evict live ammunition or inherit a magazine's payload.
+        auto& shell=objects[index];
+        if(shell.rounds>0) continue;
+        shell=DiscardedMagazine{};
+        shell.profile="internal_round_12g";
         Fmatrix localPose=internalPartDelta(gun,hud);shell.pose.mul_43(hud->m_item_transform,localPose);
         Fvector local,world;if(internalPort(gun,gun.VRInternalKind()==2?chamber:0,local,world))shell.pose.c=world;
         Fvector velocity;velocity.set(chamber==0?-.15f:.15f,.65f,-1.8f);

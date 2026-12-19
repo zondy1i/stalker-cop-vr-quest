@@ -55,6 +55,14 @@
 
         <Space android:layout_width="match_parent" android:layout_height="@dimen/edge" android:layout_weight="1"/>
         <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#39413B"/>
+        <LinearLayout style="@style/Row" android:paddingHorizontal="24dp" android:paddingTop="10dp">
+            <TextView style="@style/Label" android:text="@string/install_store" android:layout_marginEnd="16dp"/>
+            <Button style="@style/Control" android:id="@+id/steamStore" android:text="Steam"/>
+            <Button style="@style/Control" android:id="@+id/gogStore" android:text="GOG" android:layout_marginStart="6dp"/>
+            <Button style="@style/Control" android:id="@+id/voices" android:layout_weight="1.5"
+                android:text="@string/audio_options" android:layout_marginStart="12dp"/>
+        </LinearLayout>
+
         <LinearLayout style="@style/Row" android:paddingHorizontal="24dp" android:paddingTop="@dimen/edge">
             <LinearLayout style="@style/Column" android:layout_marginEnd="8dp">
                 <TextView style="@style/Label" android:id="@+id/status" android:textSize="15sp"/>

@@ -611,6 +611,13 @@ void CMainMenu::OnFrame()
 void CMainMenu::OnDeviceCreate() {}
 void CMainMenu::Screenshot(IRender::ScreenshotMode mode, LPCSTR name)
 {
+#if defined(XR_PLATFORM_ANDROID)
+    // The Quest GL backend has no save thumbnail writer. Scheduling a
+    // capture would re-register the paused level for rendering in the menu,
+    // where the VR camera does not dispatch world visibility tasks.
+    if (mode == IRender::SM_FOR_GAMESAVE)
+        return;
+#endif
     if (mode != IRender::SM_FOR_GAMESAVE)
     {
         GEnv.Render->Screenshot(mode, name);

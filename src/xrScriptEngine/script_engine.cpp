@@ -14,6 +14,9 @@
 #include "script_engine.hpp"
 #if defined(__ANDROID__)
 #include "copvr/npc_sound_paths.hpp"
+#include "copvr/npc_script_warmup.hpp"
+#include "copvr/npc_stock_voice.hpp"
+#include "copvr/vr_profile.hpp"
 #endif
 #include "script_process.hpp"
 #include "script_profiler.hpp"
@@ -56,6 +59,61 @@ this." SCRIPT_GLOBAL_NAMESPACE " = " SCRIPT_GLOBAL_NAMESPACE " \
 setfenv(1, this) ";
 
 static const char* file_header = nullptr;
+
+#if defined(__ANDROID__)
+namespace copvr::npc_script
+{
+Stats*& active()
+{
+    static thread_local Stats* current = nullptr;
+    return current;
+}
+
+// A single, unexecuted module per loading tick. Only simple identifiers
+// from modules[] are used, so parse_namespace emits name= and no suffix.
+void prepareNext(lua_State* L, Progress& s)
+{
+    if (!L || !file_header || s.cursor >= count)
+        return;
+    if (!s.cursor)
+        clear(L);
+    const char* name = modules[s.cursor++];
+    if (!unloaded(L, name))
+        return;
+
+    string_path path, script, chunk;
+    FS.update_path(path, "$game_scripts$", strconcat(sizeof(script), script, name, ".script"));
+    if (!FS.exist(path))
+        return;
+    IReader* reader = FS.r_open(path);
+    if (!reader)
+        return;
+
+    string512 insert, assignment;
+    xr_sprintf(assignment, "%s=", name);
+    xr_sprintf(insert, file_header, name, assignment, "");
+    const std::size_t header = xr_strlen(insert);
+    const std::size_t length = reader->length();
+    const auto* raw = static_cast<LPCSTR>(reader->pointer());
+    std::string source;
+    if (raw && length && length <= moduleLimit - header && s.bytes <= sourceLimit - (length + header)
+        && raw[0] != '\x1b' && !std::memchr(raw, 0, length))
+    {
+        source.reserve(length + header);
+        source.append(insert, header);
+        source.append(raw, length);
+    }
+    FS.r_close(reader);
+    strconcat(sizeof(chunk), chunk, "@", path);
+    if (!source.empty() && prepare(L, name, chunk, source.data(), source.size()))
+    {
+        ++s.ready;
+        s.bytes += source.size();
+    }
+}
+}
+#endif
+
 
 static void* lua_alloc(void* ud, void* ptr, size_t osize, size_t nsize)
 {
@@ -339,6 +397,21 @@ lua_State* L, LPCSTR caBuffer, size_t tSize, LPCSTR caScriptName, LPCSTR caNameS
         }
         xr_strcpy(scriptBuffer, total_size, insert);
         CopyMemory(scriptBuffer + str_len, caBuffer, tSize);
+#if defined(__ANDROID__)
+        static const bool warm = std::strstr(Core.Params, "-copvr_voice_lookup") != nullptr;
+        if (warm && L == lua())
+        {
+            auto* stats = copvr::npc_script::active();
+            if (copvr::npc_script::consume(L, caNameSpaceName, caScriptName, scriptBuffer, total_size))
+            {
+                if (stats)
+                    ++stats->hits;
+                return true;
+            }
+            if (stats)
+                ++stats->parses;
+        }
+#endif
         l_iErrorCode = luaL_loadbuffer(L, scriptBuffer, tSize + str_len, caScriptName);
     }
     else
@@ -353,6 +426,21 @@ lua_State* L, LPCSTR caBuffer, size_t tSize, LPCSTR caScriptName, LPCSTR caNameS
 }
 
 #if defined(__ANDROID__)
+static int copvr_begin_voice(lua_State* L)
+{
+    if (auto* stats = copvr::npc_script::active(); stats && !stats->voiceDepth++)
+        stats->voiceStart = copvr::profileClockMs();
+    lua_pushboolean(L, copvr::npc_voice::eligible(L));
+    return 1;
+}
+
+static int copvr_end_voice(lua_State*)
+{
+    if (auto* stats = copvr::npc_script::active(); stats && stats->voiceDepth && !--stats->voiceDepth)
+        stats->voiceMs += copvr::profileClockMs() - stats->voiceStart;
+    return 0;
+}
+
 static int copvr_fill_sound_paths(lua_State* L)
 {
     return copvr::npc_audio::fill(L,[](const char* name){
@@ -360,6 +448,9 @@ static int copvr_fill_sound_paths(lua_State* L)
         string_path temp;
         FS.update_path(temp,"$game_sounds$",name);
         return FS.GetFileDesc(temp)!=nullptr;
+    },[](const char* stem,copvr::npc_audio::SoundSeries& files){
+        static const bool scanSounds=std::strstr(Core.Params,"-copvr_voice_lookup")!=nullptr;
+        return scanSounds && FS.query_sound_series(stem,files);
     });
 }
 #endif
@@ -379,14 +470,25 @@ bool CScriptEngine::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
     int args=0;
 #if defined(__ANDROID__)
     std::string optimized;
+    const bool nativeVoice = std::strstr(Core.Params, "-copvr_voice_lookup") != nullptr;
+    const bool globals = nativeVoice && caNameSpaceName && !xr_strcmp(caNameSpaceName, GlobalNamespace);
+    const bool stockGlobals = globals && bytes == 23086 && copvr::npc_voice::stockGlobal(bytes, crc32(source, u32(bytes)));
+    if (globals)
+        copvr::npc_voice::remember(lua(), false);
+    bool stockVoice = false;
     if (caNameSpaceName && !xr_strcmp(caNameSpaceName,"sound_theme") &&
-        strstr(Core.Params,"-copvr_npc_audio_paths") && std::getenv("COPVR_PROFILE_DIR"))
+        (strstr(Core.Params,"-copvr_voice_lookup") ||
+         (strstr(Core.Params,"-copvr_npc_audio_paths") && std::getenv("COPVR_PROFILE_DIR"))))
     {
         const auto signature=crc32(source,u32(bytes));
-        if(copvr::npc_audio::prepare(source,bytes,signature,optimized)){
-            source=optimized.data();bytes=optimized.size();
+        if (copvr::npc_audio::prepare(source, bytes, signature, optimized, nativeVoice))
+        {
+            stockVoice = nativeVoice && copvr::npc_voice::specialize(optimized);
+            source = optimized.data();
+            bytes = optimized.size();
         }
-        Msg("* CoPVR NPC paths: crc=%08x prepared=%u",signature,unsigned(!optimized.empty()));
+        Msg("* CoPVR NPC paths: crc=%08x prepared=%u stockLoop=%u", signature,
+            unsigned(!optimized.empty()), unsigned(stockVoice));
     }
 #endif
     if (!load_buffer(lua(),source,bytes,l_caLuaFileName,caNameSpaceName))
@@ -416,6 +518,12 @@ bool CScriptEngine::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
     if(!optimized.empty()){
         lua_pushcfunction(lua(),copvr_fill_sound_paths);
         args=1;
+        if (stockVoice)
+        {
+            lua_pushcfunction(lua(), copvr_begin_voice);
+            lua_pushcfunction(lua(), copvr_end_voice);
+            args += 2;
+        }
     }
 #endif
     int l_iErrorCode = lua_pcall(lua(), args, 0, (-1 == errFuncId) ? 0 : errFuncId); // new_Andy
@@ -431,6 +539,10 @@ bool CScriptEngine::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
         lua_settop(lua(), start);
         return false;
     }
+#if defined(__ANDROID__)
+    if (stockGlobals)
+        copvr::npc_voice::remember(lua(), true);
+#endif
     return true;
 }
 

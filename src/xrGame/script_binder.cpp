@@ -9,6 +9,10 @@
 #include "pch_script.h"
 #include "ai_space.h"
 #include "xrScriptEngine/script_engine.hpp"
+#if defined(__ANDROID__)
+#include "copvr/npc_script_warmup.hpp"
+#include "copvr/vr_profile.hpp"
+#endif
 #include "script_binder.h"
 #include "xrServer_Objects_ALife.h"
 #include "script_binder_object.h"
@@ -102,6 +106,15 @@ BOOL CScriptBinder::net_Spawn(CSE_Abstract* DC)
     {
         try
         {
+#if defined(__ANDROID__)
+            if (auto* stats = copvr::npc_script::active())
+            {
+                const double start = copvr::profileClockMs();
+                const BOOL result = (BOOL)m_object->net_Spawn(object);
+                stats->binderMs += copvr::profileClockMs() - start;
+                return result;
+            }
+#endif
             return ((BOOL)m_object->net_Spawn(object));
         }
         catch (...)

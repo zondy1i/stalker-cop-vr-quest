@@ -24,6 +24,9 @@
 namespace xray::render::RENDER_NAMESPACE
 {
 CRender RImplementation;
+#ifdef XR_RENDER_GLES
+void copvrParticlePoolActive(bool active);
+#endif
 #include "copvr/renderer_vr_ui.hpp"
 
 #if defined(USE_DX11) || defined(USE_OGL)
@@ -582,6 +585,9 @@ void CRender::create()
 
     Models = xr_new<CModelPool>();
     PSLibrary.OnCreate();
+#ifdef XR_RENDER_GLES
+    copvrParticlePoolActive(true);
+#endif
     HWOCC.occq_create(occq_size);
 
     rmNormal(RCache);
@@ -599,6 +605,7 @@ void CRender::destroy()
 {
 #ifdef XR_RENDER_GLES
     copvrResetPrimaryPair();
+    copvrParticlePoolActive(false);
 #endif
 #if defined(USE_DX11)
     FluidManager.Destroy();
@@ -625,6 +632,9 @@ void CRender::reset_begin()
     r_rain.sync();
 #endif
 
+#ifdef XR_RENDER_GLES
+    copvrParticlePoolActive(false);
+#endif
     Resources->reset_begin();
 
     // Update incremental shadowmap-visibility solver
@@ -690,6 +700,9 @@ void CRender::reset_end()
     // Set this flag true to skip the first render frame,
     // that some data is not ready in the first frame (for example device camera position)
     m_bFirstFrameAfterReset = true;
+#ifdef XR_RENDER_GLES
+    copvrParticlePoolActive(true);
+#endif
 }
 
 void CRender::OnCameraUpdated()

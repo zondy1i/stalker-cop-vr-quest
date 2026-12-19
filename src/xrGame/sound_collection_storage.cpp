@@ -32,7 +32,8 @@ const CSoundCollectionStorage::SOUND_COLLECTION_PAIR& CSoundCollectionStorage::o
     const CSoundCollectionParams& params)
 {
 #if defined(__ANDROID__)
-    static const bool indexed=std::getenv("COPVR_PROFILE_DIR") && strstr(Core.Params,"-copvr_npc_audio_index");
+    static const bool indexed=strstr(Core.Params,"-copvr_voice_lookup") ||
+        (std::getenv("COPVR_PROFILE_DIR") && strstr(Core.Params,"-copvr_npc_audio_index"));
     if(indexed){
         const auto slot=m_lookup.find(m_objects,params);
         if(slot==m_objects.size())
@@ -61,6 +62,9 @@ const CSoundCollectionStorage::SOUND_COLLECTION_PAIR& CSoundCollectionStorage::o
 #include "xrAICore/Navigation/game_graph.h"
 #include "xrAICore/Navigation/level_graph.h"
 #include "xrScriptEngine/script_engine.hpp"
+#if defined(__ANDROID__)
+#include "copvr/npc_script_warmup.hpp"
+#endif
 #include <set>
 #include <tuple>
 #include <vector>
@@ -106,6 +110,9 @@ constexpr NativeWarmKey nativeWarmKeys[]={
     {"sound_throw_grenade",100,SOUND_TYPE_MONSTER_TALKING}
 };
 struct SoundWarmupState {
+#if defined(__ANDROID__)
+    npc_script::Progress scripts;
+#endif
     const CLevel* level=nullptr;
     bool planned=false,done=false;
     std::vector<WarmSoundKey> queue;
@@ -132,6 +139,11 @@ void finishWarmup(const char* reason) {
     xr_sprintf(detail,"frame=%u precache=%u profiles=%u keys=%u warmed=%u touched_slots=%u work_ms=%.3f max_atomic_ms=%.3f",
         Device.dwFrame,Device.dwPrecacheFrame,unsigned(s.profiles),unsigned(s.queue.size()),unsigned(s.cursor),unsigned(s.slots),s.work,s.maxAtomic);
     profileEvent("npc_sound_warmup",reason,detail);
+#if defined(__ANDROID__)
+    if (s.scripts.cursor)
+        Msg("* CoPVR NPC scripts: examined=%u prepared=%u bytes=%u", s.scripts.cursor,
+            s.scripts.ready, unsigned(s.scripts.bytes));
+#endif
     s.done=true;s.queue.clear();s.keys.clear();
 }
 int collectWarmKey(lua_State* L) {
@@ -247,6 +259,18 @@ void tickNpcSoundWarmup(CLevel& level) {
     if(s.done)return;
     const double tickStart=profileClockMs();
     ResourceProfileSpan tickSpan("sound.warmup.tick","loading_only",Device.dwFrame);
+#if defined(__ANDROID__)
+    static const bool warmScripts = std::strstr(Core.Params, "-copvr_voice_lookup") != nullptr;
+    if (warmScripts && s.scripts.cursor < npc_script::count && GEnv.ScriptEngine)
+    {
+        npc_script::prepareNext(GEnv.ScriptEngine->lua(), s.scripts);
+        if (profileClockMs() - tickStart >= 3. && s.cursor < s.queue.size())
+        {
+            Device.dwPrecacheFrame = _max(Device.dwPrecacheFrame, 4u);
+            return;
+        }
+    }
+#endif
     while(s.cursor<s.queue.size()) {
         const auto& key=s.queue[s.cursor];
         CSoundCollectionStorage::CSoundCollectionParams params;

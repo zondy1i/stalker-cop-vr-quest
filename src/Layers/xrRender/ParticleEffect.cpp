@@ -3,6 +3,9 @@
 #include "ParticleEffect.h"
 #include "copvr/renderer_profile.hpp"
 #include "copvr/perf_ab_experiment.hpp"
+#ifdef XR_RENDER_GLES
+#include "copvr/particle_buffer_pool.hpp"
+#endif
 #if defined(USE_OGL) || defined(USE_DX11)
 extern "C" int copvr_motion_view_index();
 #endif
@@ -32,10 +35,17 @@ using namespace PS;
 const u32 PS::uDT_STEP = 33;
 const float PS::fDT_STEP = float(uDT_STEP) / 1000.f;
 #ifdef XR_RENDER_GLES
-// Render thread only; charge each buffer's high-water size so shrinking effects
-// cannot repeatedly release quota while their CPU vectors retain capacity.
-static size_t s_particleBufferBytes = 0;
-static constexpr size_t kParticleBufferBudget = 16u * 1024u * 1024u;
+static copvr::ParticleBufferPool s_particleBuffers;
+static void deleteParticleBuffer(GLuint name)
+{
+    ForgetVertexArrays(name);
+    glDeleteBuffers(1, &name);
+}
+void copvrParticlePoolActive(bool active)
+{
+    // Drop idle names before releasing the VAO cache or the GL context.
+    s_particleBuffers.enable(active && strstr(Core.Params, "-copvr_particle_pool"), deleteParticleBuffer);
+}
 #endif
 
 #ifdef XR_COMPILER_MSVC
@@ -278,14 +288,7 @@ void CParticleEffect::OnDeviceDestroy()
 #ifdef XR_RENDER_GLES
     copvrParticleGeom.destroy();
     copvrParticleUpload.reset();
-    s_particleBufferBytes -= copvrParticleBytes;
-    copvrParticleBytes = 0;
-    if (copvrParticleVB)
-    {
-        ForgetVertexArrays(copvrParticleVB);
-        glDeleteBuffers(1, &copvrParticleVB);
-        copvrParticleVB = 0;
-    }
+    s_particleBuffers.retire(copvrParticleVB, copvrParticleBytes, deleteParticleBuffer);
 #endif
     if (m_Def)
     {
@@ -741,22 +744,17 @@ void CParticleEffect::Render(CBackend& cmd_list, float, bool use_fast_geo)
                     copvr::RendererProfilePass timing("particle_vertices", copvr_motion_view_index(), Device.dwFrame, false);
                     ParticleRenderStream(scratch.data(), p_cnt, particles);
                 }
-                if (!copvrParticleVB)
-                    glGenBuffers(1, &copvrParticleVB);
-                if (copvrParticleVB)
                 {
                     copvr::RendererProfilePass uploadTiming("particle_upload", copvr_motion_view_index(), Device.dwFrame, false);
                     const auto result = copvrParticleUpload.update(scratch.data(), scratch.size() * sizeof(FVF::LIT),
                         [&](const void* data, size_t bytes)
                         {
-                            const size_t reserved = std::max(copvrParticleBytes, bytes);
-                            if (s_particleBufferBytes - copvrParticleBytes + reserved > kParticleBufferBudget)
+                            if (!s_particleBuffers.reserve(copvrParticleVB, copvrParticleBytes, bytes,
+                                [] { GLuint name{}; glGenBuffers(1, &name); return name; }, deleteParticleBuffer))
                                 return false;
                             // COPY_WRITE leaves ARRAY_BUFFER/VAO backend state intact.
                             glBindBuffer(GL_COPY_WRITE_BUFFER, copvrParticleVB);
                             glBufferData(GL_COPY_WRITE_BUFFER, bytes, data, GL_STREAM_DRAW);
-                            s_particleBufferBytes = s_particleBufferBytes - copvrParticleBytes + reserved;
-                            copvrParticleBytes = reserved;
                             return true;
                         });
                     if (result != copvr::ExactVertexUpload::Failed)

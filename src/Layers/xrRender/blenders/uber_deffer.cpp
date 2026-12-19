@@ -1,5 +1,8 @@
 #include "stdafx.h"
 #include "uber_deffer.h"
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+#include "copvr/cable_aa.hpp"
+#endif
 
 namespace xray::render::RENDER_NAMESPACE
 {
@@ -215,6 +218,9 @@ void uber_deffer(CBlender_Compile& C, bool hq, LPCSTR _vspec, LPCSTR _pspec, BOO
     if (!_aref && !lmap && !xr_strcmp(_vspec, "model") && !xr_strcmp(_pspec, "base") &&
         strstr(Core.Params, "-copvr_relief"))
         xr_strcat(ps, "(copvr_model)");
+    if (!_aref && !lmap && !xr_strcmp(_vspec, "base") && !xr_strcmp(_pspec, "base") &&
+        strstr(Core.Params, "-copvr_masks") && copvr::cable::material(fname))
+        xr_strcat(vs, "(copvr_cable)");
 #endif
     C.r_Pass(vs, ps, FALSE);
     VERIFY(C.L_textures[0].size());

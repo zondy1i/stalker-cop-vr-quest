@@ -369,6 +369,8 @@ void CALifeUpdateManager::objects_per_update(const u32& objects_per_update)
 }
 
 void CALifeUpdateManager::init_ef_storage() const { ai().ef_storage().alife_evaluation(true); }
+namespace copvr_game { void settleMagazinesForSave(); }
+
 bool CALifeUpdateManager::change_level(NET_Packet& net_packet)
 {
     if (m_changing_level)
@@ -384,6 +386,7 @@ bool CALifeUpdateManager::change_level(NET_Packet& net_packet)
     // then change actor server entity
     // then call client net_Save
     // then restore actor server entity
+    if (strstr(Core.Params,"-copvr")) copvr_game::settleMagazinesForSave();
     Level().ClientSend();
 
     m_changing_level = true;

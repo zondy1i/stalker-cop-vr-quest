@@ -24,6 +24,7 @@
 #include <cstring>
 #include <memory>
 #include <stdexcept>
+#include <type_traits>
 #include <string>
 #include <vector>
 
@@ -65,6 +66,7 @@ struct Loader {
     template<class T> T fn(XrInstance instance, const char* name) {
         PFN_xrVoidFunction result{};
         xr(get(instance, name, &result), name);
+        if(!result)throw std::runtime_error(name);
         return reinterpret_cast<T>(result);
     }
 };
@@ -105,7 +107,37 @@ struct Host {
     RuntimeMetrics runtimeMetrics;
     XrSessionState state{XR_SESSION_STATE_UNKNOWN};
 
-    template<class T> T fn(const char* name) { return loader.fn<T>(instance, name); }
+    // Resolved once per instance, before any render / pacing thread starts.
+    // Immutable afterwards. No process-global pointers survive an XR restart.
+    struct FrameCalls {
+        PFN_xrAcquireSwapchainImage acquireSwapchainImage_{};
+        PFN_xrWaitSwapchainImage waitSwapchainImage_{};
+        PFN_xrReleaseSwapchainImage releaseSwapchainImage_{};
+        PFN_xrBeginFrame beginFrame_{};
+        PFN_xrEndFrame endFrame_{};
+        PFN_xrWaitFrame waitFrame_{};
+        PFN_xrLocateViews locateViews_{};
+        PFN_xrPollEvent pollEvent_{};
+    } calls;
+    template<class T> T fn(const char* name) {
+        if constexpr(std::is_same_v<T,PFN_xrAcquireSwapchainImage>)
+            if(!std::strcmp(name,"xrAcquireSwapchainImage"))return calls.acquireSwapchainImage_;
+        if constexpr(std::is_same_v<T,PFN_xrWaitSwapchainImage>)
+            if(!std::strcmp(name,"xrWaitSwapchainImage"))return calls.waitSwapchainImage_;
+        if constexpr(std::is_same_v<T,PFN_xrReleaseSwapchainImage>)
+            if(!std::strcmp(name,"xrReleaseSwapchainImage"))return calls.releaseSwapchainImage_;
+        if constexpr(std::is_same_v<T,PFN_xrBeginFrame>)
+            if(!std::strcmp(name,"xrBeginFrame"))return calls.beginFrame_;
+        if constexpr(std::is_same_v<T,PFN_xrEndFrame>)
+            if(!std::strcmp(name,"xrEndFrame"))return calls.endFrame_;
+        if constexpr(std::is_same_v<T,PFN_xrWaitFrame>)
+            if(!std::strcmp(name,"xrWaitFrame"))return calls.waitFrame_;
+        if constexpr(std::is_same_v<T,PFN_xrLocateViews>)
+            if(!std::strcmp(name,"xrLocateViews"))return calls.locateViews_;
+        if constexpr(std::is_same_v<T,PFN_xrPollEvent>)
+            if(!std::strcmp(name,"xrPollEvent"))return calls.pollEvent_;
+        return loader.fn<T>(instance,name);
+    }
 
     void registerCriticalThread(const char* reason) {
         if(!androidThreadHints||!setAndroidThread||!session)return;
@@ -172,7 +204,7 @@ struct Host {
         bool hasGles = false, hasAndroidCreate = false;
         const auto warpRequest=std::getenv("COPVR_APPSW");
         const auto aaRequest=std::getenv("COPVR_TEMPORAL");
-        if(aaRequest) temporalMode=std::clamp(std::atoi(aaRequest),0,3);
+        if(aaRequest) temporalMode=std::clamp(std::atoi(aaRequest),0,4);
         runtimeMetrics.request(xrLog);
         for (const auto& e : extensions) {
             if(warpRequest && warpRequest[0]=='1' && !std::strcmp(e.extensionName,XR_FB_SPACE_WARP_EXTENSION_NAME))
@@ -231,6 +263,14 @@ struct Host {
             created=create(&info,&instance);
         }
         xr(created,"xrCreateInstance");
+        calls.acquireSwapchainImage_=loader.fn<PFN_xrAcquireSwapchainImage>(instance,"xrAcquireSwapchainImage");
+        calls.waitSwapchainImage_=loader.fn<PFN_xrWaitSwapchainImage>(instance,"xrWaitSwapchainImage");
+        calls.releaseSwapchainImage_=loader.fn<PFN_xrReleaseSwapchainImage>(instance,"xrReleaseSwapchainImage");
+        calls.beginFrame_=loader.fn<PFN_xrBeginFrame>(instance,"xrBeginFrame");
+        calls.endFrame_=loader.fn<PFN_xrEndFrame>(instance,"xrEndFrame");
+        calls.waitFrame_=loader.fn<PFN_xrWaitFrame>(instance,"xrWaitFrame");
+        calls.locateViews_=loader.fn<PFN_xrLocateViews>(instance,"xrLocateViews");
+        calls.pollEvent_=loader.fn<PFN_xrPollEvent>(instance,"xrPollEvent");
         runtimeMetrics.initialize(loader.get, instance);
         if(androidThreadHints){
             const auto result=loader.get(instance,"xrSetAndroidApplicationThreadKHR",reinterpret_cast<PFN_xrVoidFunction*>(&setAndroidThread));
@@ -530,6 +570,13 @@ struct Host {
         GLuint name=srcTex, type=GL_TEXTURE_2D, layer=0;
         copvr_texture_copy_source(srcTex,&name,&type,&layer);
         copyResolved(target,name,type,layer,true);
+    }
+
+    // Fallback when a driver rejects a second render target after an XR
+    // image has already been acquired. Use that lease exactly once.
+    static void copyHistory(GLuint src,GLuint dest,unsigned w,unsigned h) {
+        glCopyImageSubData(src,GL_TEXTURE_2D,0,0,0,0,dest,GL_TEXTURE_2D,0,0,0,0,
+            static_cast<GLsizei>(w),static_cast<GLsizei>(h),1);
     }
 
     // The producer resolves X-Ray's mutable texture registry before handoff.

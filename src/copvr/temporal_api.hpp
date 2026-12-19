@@ -6,6 +6,7 @@ void copvr_temporal_camera(unsigned eye, unsigned frame, int eligible, const flo
     const float* view, const float* projection, float nearZ, float farZ, float* jitter);
 int copvr_temporal_source(int eye,unsigned frame,unsigned position,unsigned depth);
 int copvr_temporal_collecting(unsigned frame);
+int copvr_temporal_collecting_wind(unsigned frame);
 void copvr_temporal_grass(unsigned frame,unsigned variant,const float* wave,const float* wind,const float* constants,
     unsigned vb,unsigned ib,unsigned base,unsigned first,unsigned count,const float* rows,unsigned instances);
 int copvr_temporal_model(const void* owner,unsigned frame);

@@ -26,6 +26,9 @@
 #if defined(__ANDROID__)
 #include "temporal_api.hpp"
 #include "temporal_gl.hpp"
+#include "frame_pacing.hpp"
+#include "r8_measure.hpp"
+extern "C" void copvr_pacing_event(const char*);
 #endif
 
 using namespace copvr;
@@ -40,6 +43,44 @@ std::unique_ptr<Host> host;
 SealedXr sealedXr;
 temporal::Pipeline temporalPipe;
 thread_local temporal::Frame producing;
+FramePacing pacing;
+r8::Measure r8Measure;
+double sealedEndMs{}; // single writer, published by inputFrameEndMs
+PacingTimeline liveTimes{},sealedTimes{};
+void reportPacing(const PacingStats& s){
+    const auto sample=host && host->running && host->focused && s.intervals==FramePacing::window
+        ? host->runtimeMetrics.snapshot(host->session) : RuntimeMetrics::Snapshot{};
+    const auto& d=s.slow;
+    char line[768];
+    std::snprintf(line,sizeof line,
+        "XR_PACE frame=%u n=%u hz=%.2f target=%.2f submitFPS=%.2f p95=%.2f p99=%.2f max=%.2f "
+        "over35=%u over50=%u predictedGaps=%u warpPairs=%u skipFlags=%u directPairs=%u fused=%u "
+        "sampleCPU=%.2f sampleGPU=%.2f sampleLoad=%.1f dropCount=%.0f warpMode=%.0f "
+        "peakFrame=%u peakValid=%u peakAsync=%u peakPre=%.3f peakBegin=%.3f peakDraw=%.3f "
+        "peakQueue=%.3f peakResolve=%.3f peakEnd=%.3f",
+        s.lastFrame,s.intervals,s.hz,s.target,s.fps,s.p95,s.p99,s.peak,s.over35,s.over50,
+        s.predictedGaps,s.warpPairs,s.skipFlags,s.directPairs,unsigned(temporalPipe.fused),
+        sample.cpuMs,sample.gpuMs,sample.gpuLoad,sample.dropped,sample.warpMode,
+        s.peakFrame,unsigned(d.valid),unsigned(d.asynchronous),d.pre,d.begin,d.draw,d.queue,d.resolve,d.end);
+    copvr_pacing_event(line);
+    xrLog(line);
+}
+void recordPacing(const temporal::Frame& f,const FrameLayers& out,bool submitted,double endMs,PacingTimeline times){
+    if(!submitted || !host->focused || !f.active || f.cameras!=3 || f.sources!=3){
+        r8Measure.reset();
+        pacing.pause(reportPacing);
+        return;
+    }
+    const bool paired=out.projection[0].next==&out.warp[0] && out.projection[1].next==&out.warp[1];
+    if(r8::comparing()){
+        r8Measure.submit(f.id,endMs,host->displayHz,f.camera[0].inverse,
+            temporalPipe.direct && temporalPipe.delivered==3 && temporalPipe.fused,f.warp || paired,
+            []{return host->runtimeMetrics.snapshot(host->session);},
+            [](const char* line){copvr_pacing_event(line);xrLog(line);});
+    }
+    pacing.submit(f.id,endMs,f.time,host->displayHz,f.warp,paired,f.skipWarp,
+        temporalPipe.direct && temporalPipe.delivered==3,reportPacing,times);
+}
 // The only speculative work is pacing. No views, actions, GL calls or
 // application state are touched by this worker. At most one wait in flight.
 struct NextWait {
@@ -204,7 +245,7 @@ extern "C" void copvr_temporal_camera(unsigned i,unsigned frame,int eligible,con
     f.camera[i].set(iv,view,projection);
     if(!i){
         f.active=true;f.id=frame;f.serial=height.serial;f.time=predictedTime;
-        f.n=n;f.f=farZ;f.taa=host->temporalMode!=0;f.stable=host->temporalMode==3;f.warp=host->warpReady;
+        f.n=n;f.f=farZ;f.taa=host->temporalMode!=0;f.stable=host->temporalMode>=3;f.warp=host->warpReady;
         f.app=appBasis(f.camera[0],views[0].pose);
         f.sequence(temporalPipe.last,temporalPipe.valid,temporalPipe.phase,host->inputWidth,host->inputHeight,
             host->displayHz,host->warpVersion);
@@ -223,12 +264,16 @@ extern "C" int copvr_temporal_source(int i,unsigned frame,unsigned position,unsi
     // G-buffer Z includes the lighting shader's normal/parallax offset.
     // Prefer the actual stereo depth buffer for both reprojection paths.
     if(!f.setSource(unsigned(i),position,depth))return 0;
-    // The unjittered mode keeps FXAA in the scene combine pass.
-    return f.taa && !f.stable;
+    // Keep FXAA while warming up, on discontinuities and after shader fallback.
+    // In a continuous pair the resolve can reuse its own colour neighbourhood.
+    return f.taa && (!f.stable || (temporalPipe.fused && f.continuous));
 }
 
 extern "C" int copvr_temporal_collecting(unsigned frame){
     return producing.active && producing.id==frame && !producing.sources;
+}
+extern "C" int copvr_temporal_collecting_wind(unsigned frame){
+    return producing.warp && copvr_temporal_collecting(frame);
 }
 extern "C" void copvr_temporal_grass(unsigned frame,unsigned variant,const float* wave,const float* wind,
     const float* constants,unsigned vb,unsigned ib,unsigned base,unsigned first,unsigned count,
@@ -467,6 +512,7 @@ void finish(bool submit) {
 #if defined(__ANDROID__)
     if(submit && producing.active) temporalPipe.attach(*host,producing,out,xrDelta(producing));
     temporalPipe.valid=false;
+    liveTimes.present=profileClockMs();
 #endif
     begun = false;
     inputFrameEndMs.store(noInputEnd, std::memory_order_release);
@@ -475,6 +521,7 @@ void finish(bool submit) {
         xr(host->fn<PFN_xrEndFrame>("xrEndFrame")(host->session, &out.end), "bridge xrEndFrame");
     }
 #if defined(__ANDROID__)
+    recordPacing(producing,out,submit,profileClockMs(),liveTimes);
     temporalPipe.commit(producing,submit);
     producing.reset();
 #endif
@@ -510,6 +557,11 @@ extern "C" COPVR_EXPORT int copvr_seal_xr(void* left, void* right, int ahead) {
     compose(job.composition, true);
     std::swap(job.motion,producing);
     sealedXr.error[0] = 0;
+    // Publish with the existing packet. Only the GL consumer writes the
+    // remaining boundaries, then inputFrameEndMs releases them to retire.
+    sealedTimes=liveTimes;
+    sealedTimes.asynchronous=true;
+    sealedTimes.sealed=profileClockMs();
     // All following changes to wrist/UI state now belong to the next frame.
     begun = false;
     return 1;
@@ -519,6 +571,7 @@ extern "C" COPVR_EXPORT int copvr_seal_xr(void* left, void* right, int ahead) {
 // bridge input state here. A failed transfer still closes the frame once.
 extern "C" COPVR_EXPORT void copvr_run_sealed_xr() {
     if (!sealedXr.packet || inputFrameEndMs.load(std::memory_order_relaxed)) return;
+    sealedTimes.consumer=profileClockMs();
     auto& job = *sealedXr.packet;
     auto& runtime = *job.owner;
     const auto fail = [](const char* reason) {
@@ -527,9 +580,17 @@ extern "C" COPVR_EXPORT void copvr_run_sealed_xr() {
     try {
         if (runtime.eglContext == EGL_NO_CONTEXT || eglGetCurrentContext() != runtime.eglContext)
             throw std::runtime_error("Wrong EGL context for sealed submission");
-        for (unsigned eye = 0; eye < 2; ++eye) {
-            ProfileSpan timing(profile, eye ? "eye1_copy_out_cpu" : "eye0_copy_out_cpu", job.frame);
-            temporalPipe.copy(runtime,job.motion,eye,job.storage,GL_TEXTURE_2D_ARRAY,eye);
+        {
+            // No engine GL command or mutable texture lookup between these
+            // eyes. Save and restore the engine context only once per pair.
+            std::optional<temporal::State> stereoGuard;
+            if(job.motion.active && job.motion.sources==3 && job.motion.cameras==3 && !temporalPipe.disabled)
+                stereoGuard.emplace();
+            for (unsigned eye = 0; eye < 2; ++eye) {
+                ProfileSpan timing(profile, eye ? "eye1_copy_out_cpu" : "eye0_copy_out_cpu", job.frame);
+                temporalPipe.copy(runtime,job.motion,eye,job.storage,GL_TEXTURE_2D_ARRAY,eye,
+                    stereoGuard ? &*stereoGuard : nullptr);
+            }
         }
         if(job.motion.active) temporalPipe.attach(runtime,job.motion,job.composition,xrDelta(job.motion));
         // Check the whole sealed GL stream once, after releasing both images.
@@ -540,11 +601,13 @@ extern "C" COPVR_EXPORT void copvr_run_sealed_xr() {
 
     XrFrameEndInfo end = job.composition.end;
     if (sealedXr.error[0]) { end.layerCount = 0; end.layers = nullptr; }
+    sealedTimes.present=profileClockMs();
     try {
         ProfileSpan timing(profile, "xr_end", job.frame);
         xr(runtime.fn<PFN_xrEndFrame>("xrEndFrame")(runtime.session, &end), "sealed xrEndFrame");
     } catch (const std::exception& ex) { fail(ex.what()); }
     catch (...) { fail("Unknown sealed xrEndFrame failure"); }
+    sealedEndMs=profileClockMs();
     inputFrameEndMs.store(sealedXr.error[0] ? noInputEnd : monotonicMs(),
         std::memory_order_release);
 }
@@ -558,6 +621,7 @@ extern "C" COPVR_EXPORT int copvr_retire_xr() {
         logMsg(lastError);
         return -1;
     }
+    recordPacing(sealedXr.packet->motion,sealedXr.packet->composition,ended!=noInputEnd,sealedEndMs,sealedTimes);
     temporalPipe.commit(sealedXr.packet->motion,ended!=noInputEnd);
     std::swap(sealedXr.packet->motion,producing);
     producing.reset();
@@ -620,6 +684,8 @@ extern "C" COPVR_EXPORT int copvr_begin(CopVrFrame* output) {
         if (!host || !output || output->abi != COPVR_ABI) throw std::runtime_error("Invalid bridge/frame ABI");
 #if defined(__ANDROID__)
         if (sealedXr.packet) throw std::runtime_error("Previous sealed VR frame has not retired");
+        liveTimes={};
+        liveTimes.entered=profileClockMs();
         temporalPipe.start();
         producing.reset();
 #endif
@@ -676,6 +742,9 @@ extern "C" COPVR_EXPORT int copvr_begin(CopVrFrame* output) {
             xr(host->fn<PFN_xrBeginFrame>("xrBeginFrame")(host->session, &begin), "bridge xrBeginFrame");
         }
         begun = true;
+#if defined(__ANDROID__)
+        liveTimes.begun=profileClockMs();
+#endif
         predictedTime = frame.predictedDisplayTime;
         copied = {false, false};
         auto input = host->input->sample(predictedTime, host->focused);
@@ -1303,6 +1372,8 @@ extern "C" COPVR_EXPORT void copvr_shutdown() {
 #if defined(__ANDROID__)
         guarded([] { nextWait.cancel(); });
         nextWait.thread.reset();
+        r8Measure.reset();
+        pacing.pause(reportPacing);
         if(host->eglContext!=EGL_NO_CONTEXT && eglGetCurrentContext()==host->eglContext) temporalPipe.shutdown();
         else temporalPipe=temporal::Pipeline{};
         producing.reset();

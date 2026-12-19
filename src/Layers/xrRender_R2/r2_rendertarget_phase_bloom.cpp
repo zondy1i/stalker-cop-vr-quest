@@ -4,6 +4,9 @@
 #include "xrEngine/Environment.h"
 #if defined(USE_OGL)
 extern "C" int copvr_motion_view_index();
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+#include "copvr/layered_texture_views.hpp"
+#endif
 #endif
 
 namespace xray::render::RENDER_NAMESPACE
@@ -87,17 +90,30 @@ void CRenderTarget::phase_bloom()
     // Keep authentic STALKER auto-exposure on Quest 3 by refreshing luminance on Eye 0 every 4th frame,
     // while skipping all bloom blur passes and skipping bloom/luminance entirely on the other 7/8 eyes.
     const bool copvrLumOnlyPass = copvrBloomOff && !copvrQuest2 && copvr_motion_view_index() == 0 && (Device.dwFrame & 3u) == 0u;
+    // Alternate layer views reference different textures. Remember both
+    // black views, invalidating the cache when their storage is recreated.
+    static GLuint blackViews[2]{};
+    unsigned slot=0;
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    static std::uint64_t storageEpoch{};
+    if(storageEpoch!=copvr::layerview::structuralEpoch)
+    {
+        blackViews[0]=blackViews[1]=0;
+        storageEpoch=copvr::layerview::structuralEpoch;
+    }
+    if(rt_Bloom_1 && copvr::layerview::copySource(rt_Bloom_1->pRT).layer==1)slot=1;
+#endif
     if (copvrBloomOff && !copvrLumOnlyPass)
     {
-        static GLuint s_clearedBloomRt = 0;
-        if (rt_Bloom_1 && rt_Bloom_1->pRT != s_clearedBloomRt)
+        if (rt_Bloom_1 && rt_Bloom_1->pRT != blackViews[slot])
         {
             u_setrt(RCache, rt_Bloom_1, 0, 0, 0);
             RCache.ClearRT(rt_Bloom_1, {});
-            s_clearedBloomRt = rt_Bloom_1->pRT;
+            blackViews[slot] = rt_Bloom_1->pRT;
         }
         return;
     }
+    blackViews[slot]=0;
 #endif
     u32 Offset;
 
@@ -206,6 +222,7 @@ void CRenderTarget::phase_bloom()
         // Keep rt_Bloom_1 black so combine_2 adds zero bloom while auto-exposure stays live.
         u_setrt(RCache, rt_Bloom_1, 0, 0, 0);
         RCache.ClearRT(rt_Bloom_1, {});
+        blackViews[slot]=rt_Bloom_1->pRT;
         return;
     }
 #endif

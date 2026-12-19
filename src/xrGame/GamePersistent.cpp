@@ -63,6 +63,18 @@ extern "C" COPVR_GAME_EXPORT int copvr_is_intro() { return g_pGamePersistent && 
 #include "copvr/trigger_gate.hpp"
 #include "copvr/game_vr_navigation.hpp"
 #include "copvr/game_vr_ui_input.hpp"
+#include "copvr/death_controls.hpp"
+#include "saved_game_wrapper.h"
+extern CUISequencer* g_tutorial;
+extern string_path g_last_saved_game;
+bool valid_saved_game_name(LPCSTR file_name);
+
+bool copvrCanLoadLastSave()
+{
+    return *g_last_saved_game && valid_saved_game_name(g_last_saved_game) &&
+        CSavedGameWrapper::saved_game_exist(g_last_saved_game) &&
+        CSavedGameWrapper::valid_saved_game(g_last_saved_game);
+}
 #include "copvr/game_vr_benchmark.hpp"
 #include "copvr/game_vr_binocular.hpp"
 #if defined(XR_PLATFORM_WINDOWS) || defined(XR_PLATFORM_ANDROID)
@@ -101,6 +113,21 @@ extern "C" COPVR_GAME_EXPORT void copvr_update_ui_navigation() {
     static copvr::ButtonEdges uiButtons;
     CopVrNavigation nav{};
     const bool navValid=copvr_game::navigation(nav);
+    if(g_tutorial && g_tutorial->IsActive() && g_tutorial->GetTutorName() &&
+        !xr_strcmp(g_tutorial->GetTutorName(),"game_over") && !MainMenu()->IsActive()) {
+        uiButtons.update(false,0);
+        auto& state=copvr::deathControls;
+        const auto choice=state.update(navValid && !load_screen_renderer.IsActive(),nav.buttons,copvr::leftHandedEnabled());
+        if(choice!=copvr::DeathChoice::None) {
+            const bool load=choice==copvr::DeathChoice::Load && copvrCanLoadLastSave();
+            state.loading=load;
+            g_tutorial->Stop(); // releases input, pause and the tutorial window
+            state.loading=false;
+            if(load) Console->Execute("load_last_save");
+            else if(!MainMenu()->IsActive()) MainMenu()->Activate(true);
+        }
+        return;
+    }
     const auto pressed=uiButtons.update(navValid,nav.buttons);
     // Quest left Menu button opens/closes Pause Menu & dialogs; Button Y is now free!
     if(pressed&COPVR_MENU) {

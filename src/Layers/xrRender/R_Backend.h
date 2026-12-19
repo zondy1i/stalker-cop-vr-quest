@@ -110,6 +110,13 @@ private:
     // to be the shared HW.pFB, so they first return to it (LeaveCachedFBO),
     // which also resyncs this instance's shadow state with what it rebound.
     static inline GLuint pCachedFBO = 0;
+#if defined(XR_PLATFORM_ANDROID)
+    // Shared GLES context, updated on state changes only. A scope in the
+    // main stereo pass owns all visibility derived from this generation.
+    static inline u32 copvrDepthStamp{};
+    static inline u32 copvrNormalWidth{}, copvrNormalHeight{};
+    static inline bool copvrScissor{};
+#endif
     u64 texture_views_epoch{};
     u64 texture_views_structure{};
     u32 layered_ps_mask{},layered_vs_mask{};
@@ -331,6 +338,18 @@ public:
     IC GLuint get_RT(u32 ID = 0);
     IC GLuint get_ZB();
 #ifdef XR_RENDER_GLES
+#if defined(XR_PLATFORM_ANDROID)
+    static u32 terrainDepthStamp() { return copvrDepthStamp; }
+    bool terrainDepthState(GLuint fbo, GLuint program, u32 width, u32 height) const
+    {
+        return fbo && pFB == fbo && !pCachedFBO && program && pp == program &&
+            !copvrScissor && copvrNormalWidth == width && copvrNormalHeight == height &&
+            z_enable == TRUE && depth_write_mask == TRUE && z_func == D3DCMP_LESSEQUAL &&
+            cull_mode == D3DCULL_CCW && blend_enable == FALSE &&
+            (stencil_enable == FALSE || (stencil_enable == TRUE && stencil_func == D3DCMP_ALWAYS &&
+             stencil_fail == D3DSTENCILOP_KEEP && stencil_zfail == D3DSTENCILOP_KEEP));
+    }
+#endif
     // Binds a framebuffer pre-built for exactly (rt0, rt1, rt2, zb) from the
     // cached-FBO pool (created on first use). The recurring path issues only a
     // glBindFramebuffer: no glFramebufferTexture2D, glCheckFramebufferStatus or

@@ -287,7 +287,7 @@ void R_dsgraph_structure::insert_static(dxRender_Visual* pVisual)
         if(parallel_static::requested()&&sh->flags.iPriority/2==0){
             auto& stage=parallel_static::session;
             if(stage.owner==this&&stage.recording){
-                stage.recording->items.push_back({pass,pVisual,SSA,iPass});
+                stage.recording->items.push_back({pass,pVisual,SSA,iPass,pVisual->Type});
                 continue;
             }
         }
@@ -295,7 +295,11 @@ void R_dsgraph_structure::insert_static(dxRender_Visual* pVisual)
         mapNormal_T& map = mapNormalPasses[sh->flags.iPriority / 2][iPass];
         mapNormalItems& normalItems = map[pass];
 
+#ifdef XR_RENDER_GLES
+        normalItems.emplace_back(_NormalItem{ SSA, pVisual->Type, pVisual });
+#else
         normalItems.emplace_back(_NormalItem{ SSA, pVisual });
+#endif
 
         // Need to sort for HZB efficient use
         if (SSA > normalItems.ssa)
@@ -1008,12 +1012,19 @@ void R_dsgraph_structure::build_subspace()
         if (o.spatial_traverse_flags & ISpatial_DB::O_ORDERED) // this should be inside of query functions
         {
             // Exact sorting order (front-to-back)
+#ifdef XR_RENDER_GLES
+            renderableOrder.sort(lstRenderables, [&](ISpatial* spatial)
+            {
+                return spatial->GetSpatialData().sphere.P.distance_to_sqr(o.view_pos);
+            });
+#else
             std::sort(lstRenderables.begin(), lstRenderables.end(), [&](ISpatial* s1, ISpatial* s2)
                 {
                     const float d1 = s1->GetSpatialData().sphere.P.distance_to_sqr(o.view_pos);
                     const float d2 = s2->GetSpatialData().sphere.P.distance_to_sqr(o.view_pos);
                     return d1 < d2;
                 });
+#endif
         }
 
         u32 uID_LTRACK = 0xffffffff;

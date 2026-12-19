@@ -318,6 +318,10 @@ void CObjectList::Update(bool bForce)
         ZoneScopedN("net_Relcase");
 
         // Info
+#if defined(XR_PLATFORM_ANDROID)
+        {
+        copvr::ReleaseWindow release(unsigned(destroy_queue.size()));
+#endif
         {
         copvr::GameCpuSpan cpuReleaseActive("objects.destroy.active_relcase",Device.dwFrame);
         for (Objects::iterator oit = objects_active.begin(); oit != objects_active.end(); ++oit)
@@ -332,6 +336,18 @@ void CObjectList::Update(bool bForce)
             for (int it = destroy_queue.size() - 1; it >= 0; it--)
                 (*oit)->net_Relcase(destroy_queue[it]);
         }
+#if defined(XR_PLATFORM_ANDROID)
+        const auto& d=release.data;
+        if (d.start)
+        {
+            const double end=copvr::profileClockMs();
+            if (end-d.start>=12.)
+                Msg("* CoPVR XR_RELEASE frame=%u count=%u total=%.2f timedTail=%.2f timedChecks=%u overrides=%u defaultMs=%.2f overrideMs=%.2f",
+                    Device.dwFrame, unsigned(destroy_queue.size()), end-d.start, d.tail?end-d.tail:0.,
+                    d.measured, d.overrides, d.defaultsMs, d.overridesMs);
+        }
+        }
+#endif
 
         {
         copvr::GameCpuSpan cpuReleaseSound("objects.destroy.sound_relcase",Device.dwFrame);

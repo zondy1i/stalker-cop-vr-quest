@@ -145,11 +145,13 @@ public class XRayActivity extends SDLActivity
             {
                 android.system.Os.setenv("COPVR_REFRESH_HZ", targetHz, true);
                 android.system.Os.setenv("COPVR_APPSW", argsList.contains("-copvr_appsw") ? "1" : "0", true);
-                android.system.Os.setenv("COPVR_TEMPORAL", argsList.contains("-copvr_stable_aa") ? "3" :
+                android.system.Os.setenv("COPVR_TEMPORAL", argsList.contains("-copvr_fused_aa") ? "4" :
+                    argsList.contains("-copvr_stable_aa") ? "3" :
                     argsList.contains("-copvr_taau") ? "2" :
                     argsList.contains("-copvr_taa") ? "1" : "0", true);
                 android.system.Os.setenv("COPVR_NO_META_SHARP", noMetaSharp, true);
-                android.system.Os.setenv("COPVR_XR_PERF_METRICS", xrMetrics ? "1" : "0", true);
+                android.system.Os.setenv("COPVR_XR_PERF_METRICS", xrMetrics ? "1" :
+                    argsList.contains("-copvr_pace_stats") ? "pace" : "0", true);
                 if (profile)
                 {
                     // Per-stage CPU (engine/renderer/bridge .csv) and GPU (gpu.csv) timings.

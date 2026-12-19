@@ -10,6 +10,7 @@
 #include "Include/xrRender/UIRender.h"
 #include "Include/xrRender/UIShader.h"
 #include "xrUICore/ui_defs.h"
+#include "hud_materials.hpp"
 extern Flags32 copvrInteractionZoneFlags;
 namespace copvr_game {
 inline bool debugZonesEnabled() { return copvrInteractionZoneFlags.test(1u); }
@@ -22,8 +23,7 @@ inline void zoneLine(const Fvector& from,const Fvector& to,u32 color,float halfW
     for(int j:{0,1,2,2,1,3}) GEnv.UIRender->PushPoint(points[j].x,points[j].y,points[j].z,color,0,0);
 }
 inline void beginZone(u32 vertices) {
-    static ui_shader shader;
-    if(!shader->inited()) shader->create("copvr_zones","$null");
+    auto& shader = copvr::HudMaterials<ui_shader>::zones();
     GEnv.UIRender->CacheSetXformWorld(Fidentity);
     GEnv.UIRender->SetShader(*shader);
     GEnv.UIRender->CacheSetCullMode(IUIRender::cmNONE);

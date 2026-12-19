@@ -1,6 +1,9 @@
 #include "stdafx.h"
+#include "copvr/sun_cuboid.hpp"
 #ifdef XR_RENDER_GLES
 #include "copvr/sun_batch.hpp"
+#include "copvr/opaque_light.hpp"
+extern "C" int copvr_motion_view_index();
 #endif
 #include "xrEngine/IGame_Persistent.h"
 #include "xrEngine/Environment.h"
@@ -20,23 +23,6 @@ static Fvector3 corners[8] =
     { +1, -1, +1   }, { +1, -1, 0.7f }
 };
 
-static u16 facetable[16][3] =
-{
-    { 3, 2, 1 },
-    { 3, 1, 0 },
-    { 7, 6, 5 },
-    { 5, 6, 4 },
-    { 3, 5, 2 },
-    { 4, 2, 5 },
-    { 1, 6, 7 },
-    { 7, 0, 1 },
-
-    { 5, 3, 0 },
-    { 7, 5, 0 },
-
-    { 1, 4, 6 },
-    { 2, 4, 1 },
-};
 } // namespace accum_direct
 
 void CRenderTarget::accum_direct(CBackend& cmd_list, u32 sub_phase)
@@ -332,9 +318,35 @@ void CRenderTarget::accum_direct(CBackend& cmd_list, u32 sub_phase)
     }
 }
 
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+static bool copvrSunPrograms(const ref_shader& mask,const ref_shader& lighting)
+{
+    const unsigned verified=copvr::opaque::maskProgram.load();
+    if (!verified || !mask || !lighting) return false;
+    const auto& original=mask->E[SE_MASK_DIRECT];
+    if (!original || original->passes.size()!=1) return false;
+    const auto& pass=original->passes[0];
+    if (!pass || !pass->pp || pass->pp->pp!=verified) return false;
+    static const shared_str gate("copvrSunGate");
+    for (const unsigned index : {SE_SUN_NEAR,SE_SUN_MIDDLE,SE_SUN_FAR})
+    {
+        const auto& element=lighting->E[index];
+        if (!element || element->passes.size()!=1) return false;
+        const auto& stage=element->passes[0];
+        if (!stage || !stage->pp || !stage->pp->pp || !stage->constants || !stage->constants->get(gate))
+            return false;
+    }
+    return true;
+}
+#endif
+
 void CRenderTarget::accum_direct_cascade(CBackend& cmd_list, u32 sub_phase, Fmatrix& xform, Fmatrix& xform_prev, float fBias)
 {
     // Choose normal code-path or filtered
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    const bool freshAccumulator=dwAccumulatorClearMark!=Device.dwFrame;
+    if (sub_phase==SE_SUN_NEAR) copvrIntegratedSun=false;
+#endif
     phase_accumulator(cmd_list);
     if (RImplementation.o.sunfilter)
     {
@@ -346,6 +358,38 @@ void CRenderTarget::accum_direct_cascade(CBackend& cmd_list, u32 sub_phase, Fmat
     u32 uiElementIndex = sub_phase;
     if ((uiElementIndex == SE_SUN_NEAR) && use_minmax_sm_this_frame())
         uiElementIndex = SE_SUN_NEAR_MINMAX;
+
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    // GLES submits the three cascades in order for each eye. Decide once,
+    // before omitting any work. The stencil protocol must not change midway.
+    static const bool nativeLight=strstr(Core.Params,"-copvr_native_light")!=nullptr;
+    if (nativeLight && sub_phase==SE_SUN_NEAR)
+    {
+        const auto& options=RImplementation.o;
+        const int view=copvr_motion_view_index();
+        copvrIntegratedSun=freshAccumulator && dwLightMarkerID==5 && view>=0 && view<2 &&
+            uiElementIndex==SE_SUN_NEAR && !options.mt_render && !options.oldshadowcascades &&
+            options.gbuffer_opt && options.fp16_blend && !options.msaa && !options.nvstencil &&
+            !ps_r_sun_shafts && !ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) &&
+            rt_Position->dwWidth==Device.dwWidth && rt_Position->dwHeight==Device.dwHeight &&
+            rt_Accumulator->dwWidth==Device.dwWidth && rt_Accumulator->dwHeight==Device.dwHeight &&
+            copvr::sunbatch::replay.phase==copvr::sunbatch::Check::off &&
+            copvrSunPrograms(s_accum_mask,s_accum_direct);
+        if (view>=0 && view<2)
+        {
+            static int logged[2]={-1,-1};
+            if (logged[view]!=int(copvrIntegratedSun))
+            {
+                logged[view]=int(copvrIntegratedSun);
+                Msg("* CoPVR native sun: eye=%d integrated=%d fresh=%d marker=%u mask=%u",view,
+                    logged[view],int(freshAccumulator),dwLightMarkerID,copvr::opaque::maskProgram.load());
+            }
+        }
+    }
+    const bool integrated=copvrIntegratedSun;
+#else
+    constexpr bool integrated=false;
+#endif
 
     //	TODO: DX11: Remove half pixe offset
     // *** assume accumulator setted up ***
@@ -372,7 +416,7 @@ void CRenderTarget::accum_direct_cascade(CBackend& cmd_list, u32 sub_phase, Fmat
     // Perform masking (only once - on the first/near phase)
     cmd_list.set_CullMode(CULL_NONE);
     PIX_EVENT_CTX(cmd_list, SE_SUN_NEAR_sub_phase);
-    if (SE_SUN_NEAR == sub_phase) //.
+    if (SE_SUN_NEAR == sub_phase && !integrated)
     // if( 0 )
     {
         // Fill vertex buffer
@@ -534,12 +578,18 @@ void CRenderTarget::accum_direct_cascade(CBackend& cmd_list, u32 sub_phase, Fmat
         j1.set(scale_X, scale_X).add(offset);
 
         // Fill vertex buffer
-        u32 i_offset;
+        // The stream can already contain other geometry. Use the actual
+        // offset returned by Lock when falling back to dynamic indices.
+        u32 i_offset=0;
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+        if (!copvrSunIndices.IsValid())
+#endif
         {
-            u16* pib = RImplementation.Index.Lock(sizeof(accum_direct::facetable) / sizeof(u16), i_offset);
-            CopyMemory(pib, &accum_direct::facetable, sizeof(accum_direct::facetable));
-            RImplementation.Index.Unlock(sizeof(accum_direct::facetable) / sizeof(u16));
-
+            u16* pib=RImplementation.Index.Lock(copvr::sunvolume::indices,i_offset);
+            CopyMemory(pib,copvr::sunvolume::faces,sizeof(copvr::sunvolume::faces));
+            RImplementation.Index.Unlock(copvr::sunvolume::indices);
+        }
+        {
             // corners
 
             constexpr u32 ver_count = sizeof(accum_direct::corners) / sizeof(Fvector3);
@@ -566,6 +616,20 @@ void CRenderTarget::accum_direct_cascade(CBackend& cmd_list, u32 sub_phase, Fmat
         // setup
         cmd_list.set_Element(s_accum_direct->E[uiElementIndex]);
         cmd_list.set_c("m_texgen", m_Texgen);
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+        if (nativeLight)
+        {
+            static const shared_str gate("copvrSunGate");
+            if (integrated)
+            {
+                const float intensity=0.3f*L_clr.x+0.48f*L_clr.y+0.22f*L_clr.z;
+                Fvector direction=L_dir;
+                direction.normalize().mul(-_sqrt(intensity+EPS));
+                cmd_list.set_c(gate,direction.x,direction.y,direction.z,1.f);
+            }
+            else cmd_list.set_c(gate,0.f,0.f,0.f,0.f);
+        }
+#endif
         cmd_list.set_c("Ldynamic_dir", L_dir.x, L_dir.y, L_dir.z, 0.f);
         cmd_list.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
         cmd_list.set_c("m_shadow", m_shadow);
@@ -641,9 +705,21 @@ void CRenderTarget::accum_direct_cascade(CBackend& cmd_list, u32 sub_phase, Fmat
         if (!RImplementation.o.msaa)
         {
             // RCache.set_Stencil	(TRUE,D3DCMP_LESSEQUAL,dwLightMarkerID,0xff,0x00);
-            cmd_list.set_Stencil(TRUE, D3DCMP_LESSEQUAL, dwLightMarkerID, 0xff, st_mask,
-                D3DSTENCILOP_KEEP, st_pass, D3DSTENCILOP_KEEP);
-            cmd_list.Render(D3DPT_TRIANGLELIST, Offset, 0, 8, 0, 16);
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+            if (integrated)
+            {
+                // Leave geometry bit 0 intact. A depth failure does not
+                // consume this sample, allowing the next cascade to try.
+                const bool last=sub_phase==SE_SUN_FAR;
+                cmd_list.set_Stencil(TRUE,D3DCMP_EQUAL,copvr::opaque::geometry,copvr::opaque::stencilMask,
+                    last ? 0u : copvr::opaque::visited,D3DSTENCILOP_KEEP,
+                    last ? D3DSTENCILOP_KEEP : D3DSTENCILOP_INVERT,D3DSTENCILOP_KEEP);
+            }
+            else
+#endif
+                cmd_list.set_Stencil(TRUE, D3DCMP_LESSEQUAL, dwLightMarkerID, 0xff, st_mask,
+                    D3DSTENCILOP_KEEP, st_pass, D3DSTENCILOP_KEEP);
+            cmd_list.Render(D3DPT_TRIANGLELIST, Offset, 0, 8, i_offset, copvr::sunvolume::triangles);
         }
         else
         {
@@ -651,7 +727,7 @@ void CRenderTarget::accum_direct_cascade(CBackend& cmd_list, u32 sub_phase, Fmat
             // RCache.set_Stencil	(TRUE,D3DCMP_EQUAL,dwLightMarkerID,0xff,0x00);
             cmd_list.set_Stencil(TRUE, D3DCMP_EQUAL, dwLightMarkerID, 0xff, st_mask,
                 D3DSTENCILOP_KEEP, st_pass, D3DSTENCILOP_KEEP);
-            cmd_list.Render(D3DPT_TRIANGLELIST, Offset, 0, 8, 0, 16);
+            cmd_list.Render(D3DPT_TRIANGLELIST, Offset, 0, 8, i_offset, copvr::sunvolume::triangles);
 
             // per sample
             if (RImplementation.o.msaa_opt)
@@ -668,7 +744,7 @@ void CRenderTarget::accum_direct_cascade(CBackend& cmd_list, u32 sub_phase, Fmat
                 cmd_list.set_Stencil(TRUE, D3DCMP_EQUAL, dwLightMarkerID | 0x80, 0xff, st_mask,
                     D3DSTENCILOP_KEEP, st_pass, D3DSTENCILOP_KEEP);
                 cmd_list.set_CullMode(CULL_NONE);
-                cmd_list.Render(D3DPT_TRIANGLELIST, Offset, 0, 8, 0, 16);
+                cmd_list.Render(D3DPT_TRIANGLELIST, Offset, 0, 8, i_offset, copvr::sunvolume::triangles);
             }
             else
             {
@@ -691,7 +767,7 @@ void CRenderTarget::accum_direct_cascade(CBackend& cmd_list, u32 sub_phase, Fmat
         //	Igor: draw volumetric here
         // if (ps_r2_ls_flags.test(R2FLAG_SUN_SHAFTS))
         if (RImplementation.o.advancedpp && (ps_r_sun_shafts > 0) && sub_phase == SE_SUN_FAR)
-            accum_direct_volumetric(sub_phase, Offset, m_shadow);
+            accum_direct_volumetric(sub_phase, Offset, m_shadow, i_offset);
     }
 }
 
@@ -1099,7 +1175,7 @@ void CRenderTarget::accum_direct_lum(CBackend& cmd_list)
     }
 }
 
-void CRenderTarget::accum_direct_volumetric(u32 sub_phase, const u32 Offset, const Fmatrix& mShadow)
+void CRenderTarget::accum_direct_volumetric(u32 sub_phase, const u32 Offset, const Fmatrix& mShadow, u32 startIndex)
 {
     PIX_EVENT(accum_direct_volumetric);
 
@@ -1229,7 +1305,7 @@ void CRenderTarget::accum_direct_volumetric(u32 sub_phase, const u32 Offset, con
             if (RImplementation.o.oldshadowcascades)
                 RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
             else
-                RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 8, 0, 16);
+                RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 8, startIndex, copvr::sunvolume::triangles);
         }
         /*else
         {

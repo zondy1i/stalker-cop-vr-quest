@@ -12,6 +12,14 @@
 #include "frame_pipeline.hpp"
 #include "Layers/xrRender/FProgressive.h"
 #include "Layers/xrRender/FTreeVisual.h"
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+#include "terrain_occlusion_level.hpp"
+#include "terrain_stream_gl.hpp"
+#include "leaf_packets.hpp"
+#include "progressive_pairs.hpp"
+#include "r8.hpp"
+extern "C" int copvr_optics_pass();
+#endif
 #include "render_pass_order.hpp"
 #include "parallel_static.hpp"
 #include "renderer_multiview_validation.hpp"
@@ -34,8 +42,13 @@ extern thread_local bool copvrDeferGBufferClear;
 namespace
 {
 using namespace R_dsgraph;
-struct MaterialRun {SPass* pass{};u32 index{};mapNormalItems* items{};};
-struct LodState {dxRender_Visual* visual{};u32 value{};};
+struct MaterialRun {SPass* pass{};u32 index{},families{};mapNormalItems* items{};};
+struct LodState {
+    dxRender_Visual* visual;
+    u32 value,type;
+    LodState(dxRender_Visual* v,u32 lod,u32 kind):visual(v),value(lod),type(kind){}
+    LodState(dxRender_Visual* v,u32 lod):LodState(v,lod,v->Type){}
+};
 std::vector<MaterialRun> leftRuns,rightRuns;
 std::vector<copvr::MaterialStereoStep> materialPlan;
 std::vector<copvr::MaterialStereoStep> leafPlan;
@@ -90,14 +103,23 @@ std::vector<TreeStreamLeaf> treeStreamLeaves;
 std::vector<copvr::treestream::Record> treeStreamRecords;
 struct TreeStreamBatch { unsigned first{}, count{}; };
 std::vector<TreeStreamBatch> treeStreamBatches;
-bool stateful(dxRender_Visual* v){return v->getType()==MT_PROGRESSIVE||v->getType()==MT_TREE_PM;}
-u32 getLod(dxRender_Visual* v){return v->getType()==MT_PROGRESSIVE?static_cast<FProgressive*>(v)->stereo_lod_state():static_cast<FTreeVisual_PM*>(v)->stereo_lod_state();}
-void applyLods(const std::vector<LodState>& values){for(const auto& s:values){if(s.visual->getType()==MT_PROGRESSIVE)static_cast<FProgressive*>(s.visual)->restore_stereo_lod_state(s.value);else static_cast<FTreeVisual_PM*>(s.visual)->restore_stereo_lod_state(s.value);}}
+inline void captureLod(std::vector<LodState>& values,const _NormalItem& item){
+    if(item.visualType==MT_PROGRESSIVE)
+        values.emplace_back(item.pVisual,static_cast<FProgressive*>(item.pVisual)->stereo_lod_state(),item.visualType);
+    else if(item.visualType==MT_TREE_PM)
+        values.emplace_back(item.pVisual,static_cast<FTreeVisual_PM*>(item.pVisual)->stereo_lod_state(),item.visualType);
+}
+void applyLods(const std::vector<LodState>& values){
+    for(const auto& s:values){
+        if(s.type==MT_PROGRESSIVE)static_cast<FProgressive*>(s.visual)->restore_stereo_lod_state(s.value);
+        else static_cast<FTreeVisual_PM*>(s.visual)->restore_stereo_lod_state(s.value);
+    }
+}
 void takeMaterialRuns(R_dsgraph_structure& graph,std::vector<MaterialRun>& output){
     output.clear();
     for(u32 index=0;index<SHADER_PASSES_MAX;++index){auto& map=graph.mapNormalPasses[0][index];map.get_any_p(graph.nrmPasses);
         std::sort(graph.nrmPasses.begin(),graph.nrmPasses.end(),[](const auto* a,const auto* b){return copvr::renderPassBefore(a->second.ssa,a->first,b->second.ssa,b->first);});
-        for(auto* pass:graph.nrmPasses){auto& items=pass->second;if(!items.empty())output.push_back({pass->first,index,&items});}
+        for(auto* pass:graph.nrmPasses){auto& items=pass->second;if(!items.empty())output.push_back({pass->first,index,0,&items});}
         graph.nrmPasses.clear();
     }
 }
@@ -118,16 +140,32 @@ bool jointMaterial(const MaterialRun& a,const MaterialRun& b,bool trees,bool ter
     const auto found=copvr::multiview::programs.find(a.pass->pp->pp);if(found==copvr::multiview::programs.end()||!found->second.object)return false;
     if(found->second.terrain&&!terrain)return false;
     const bool tree=found->second.tree;if(tree&&!trees)return false;
-    for(const auto* items:{a.items,b.items})for(const auto& item:*items){const auto t=item.pVisual->getType();if(tree?(t!=MT_TREE_ST&&t!=MT_TREE_PM):(t!=MT_NORMAL&&t!=MT_PROGRESSIVE))return false;}
+    const unsigned required=tree ? 2u : 1u;
+    return a.families==required && b.families==required;
+}
+// The list is only permuted after this point. A mixed run is valid for
+// mono submission, but neither multiview program can cover all its leaves.
+bool supportedState(std::vector<MaterialRun>& runs){
+    for(auto& run:runs){
+        if(!staticSamplers(run.pass))return false;
+        unsigned families=0;
+        for(const auto& item:*run.items){
+            switch(item.visualType){
+            case MT_NORMAL: case MT_PROGRESSIVE: families|=1;break;
+            case MT_TREE_ST: case MT_TREE_PM: families|=2;break;
+            default:return false;
+            }
+        }
+        run.families=families;
+    }
     return true;
 }
-bool supportedState(const std::vector<MaterialRun>& runs){for(const auto& run:runs){if(!staticSamplers(run.pass))return false;for(const auto& item:*run.items){auto t=item.pVisual->getType();if(t!=MT_NORMAL&&t!=MT_PROGRESSIVE&&t!=MT_TREE_ST&&t!=MT_TREE_PM)return false;}}return true;}
 float drawLod(float ssa){return _sqrt(clampr((ssa-r_ssaGLOD_end)/(r_ssaGLOD_start-r_ssaGLOD_end),0.f,1.f));}
 void buildSharedLeaves(const MaterialRun& left,const MaterialRun& right,bool trees,std::vector<copvr::MaterialStereoStep>& output)
 {
     copvr::materialStereoPlan(*left.items,*right.items,output,[&](const auto& a,const auto& b){
         if(a.pVisual!=b.pVisual)return false;
-        const auto type=a.pVisual->getType();
+        const auto type=a.visualType;
         if(type==MT_NORMAL)return true;
         if(!trees)return false;
         if(type==MT_TREE_ST)return true;
@@ -165,6 +203,10 @@ bool prepareTreeStream(const mapNormalItems& left,const mapNormalItems& right)
 #include "material_packet_engine.hpp"
 #include "packed_tree_engine.hpp"
 #include "stereo_occlusion_engine.hpp"
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+#include "terrain_occlusion_pass.hpp"
+#include "terrain_stream_engine.hpp"
+#endif
 #include "native_primary_engine.hpp"
 #include "solid_depth_engine.hpp"
 // The swap transfers whole map slabs. No shader/visual is dereferenced by
@@ -290,8 +332,26 @@ bool copvrSuiteBindPost(SPass* pass){
     return true;
 }
 
+// Resolve the complete draw before writing the distortion mask into the
+// destination. Binding still happens after every distortion draw has run.
+GLuint copvrPrepareTilePost(SPass* pass, ref_ctable& constants)
+{
+    if (!pass || !pass->pp) return 0;
+    auto it = copvr::multiview::programs.find(pass->pp->pp);
+    if (it == copvr::multiview::programs.end() || !it->second.tilePost || !it->second.alternate)
+        return 0;
+    const auto& table = copvr::multiview::tables(pass).alternate;
+    if (!table || !table->get("copvr_post_aa")) return 0;
+    constants = table;
+    return it->second.alternate;
+}
+
 void CRender::copvrResetPrimaryPair()
 {
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    copvr::terrainstream::stream.reset();
+    ground::level.clear();
+#endif
     alphaPreviousDraws=0;
     archWorker.reset();
     solidDepth.reset();
@@ -670,7 +730,8 @@ bool CRender::copvrRenderPrimaryPair()
     // The deferred right queue will be sorted once by its normal render_graph.
     // Re-sorting here too can reorder equal-SSA objects because sort is unstable.
     if(knownState&&!parallelUsed)sortMaterialItems(rightRuns);
-    for(const auto* runs:{&leftRuns,&rightRuns})for(const auto& run:*runs)for(const auto& item:*run.items)if(stateful(item.pVisual))initialLods.push_back({item.pVisual,getLod(item.pVisual)});
+    for(const auto* runs:{&leftRuns,&rightRuns})
+        for(const auto& run:*runs)for(const auto& item:*run.items)captureLod(initialLods,item);
     if(mergeRequested)stereoMerge.reset();
     mergeEnabled=mergeEnabled&&knownState&&copvrMultiviewFBO;
     if(mergeEnabled&&!stereoMerge.build(shareTrees,validation.active())){
@@ -711,6 +772,15 @@ bool CRender::copvrRenderPrimaryPair()
             D3DSTENCILOP_KEEP,D3DSTENCILOP_REPLACE,D3DSTENCILOP_KEEP);
     }
     SPass* monoPass{};bool monoWasMasked{};u32 shared{},sharedGroups{},monoGroups{},leftCount{},rightCount{},maskedDraws{},maskedGroups{},monoFboGroups{},sharedTrees{};
+#if defined(XR_PLATFORM_ANDROID)
+    static const bool batchTrees=std::strstr(Core.Params,"-copvr_tree_upload")!=nullptr;
+    graph.cmd_list.tree.uploads={batchTrees && Device.dwFrame%300==0};
+    u32 worldDraws=0,worldGroups=0,worldFallback=0;
+#if defined(XR_RENDER_GLES)
+    const bool r8Leaves=copvr::r8::enabled(Device.dwFrame);
+    copvr::leafpackets::Counters leafCounters{};
+#endif
+#endif
     for(const auto& run:leftRuns)leftCount+=u32(run.items->size());for(const auto& run:rightRuns)rightCount+=u32(run.items->size());
     uint64_t homSourceSignature[2]{};unsigned homSourceTypes[2][4]{};
     if(homRequested)for(unsigned eye=0;eye<2;++eye)for(const auto& run:eye?rightRuns:leftRuns)for(const auto& item:*run.items){
@@ -720,6 +790,37 @@ bool CRender::copvrRenderPrimaryPair()
     }
     const bool homPrepared=homRequested&&homCompatible&&(homEnabled||homProbe)&&!stereoOcclusion.faulted&&knownState&&copvrMultiviewFBO;
     if(homPrepared)stereoOcclusion.begin(Device.dwFrame,copvr::stereo::cameras);
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    ground::Run terrainRun;
+    GroundPackets::Counts groundCounts;
+    static const bool groundRequested=ground::option(Core.Params,"-copvr_terrain_occlusion");
+    static const bool groundPace=ground::option(Core.Params,"-copvr_pace_stats");
+    const bool terrainStats=groundRequested && groundPace && Device.dwFrame%300==0;
+    copvr::progressive::Savings pmSavings{};
+    const bool pairProgressive=r8Leaves && groundRequested && knownState && copvrMultiviewFBO &&
+        b_loaded && split && shareTrees && !copvr_optics_pass() && !validation.active() &&
+        !jointClearThisFrame && !alphaRequested && !solidRequested && !packedRequested &&
+        !streamRequested && !packetRequested && !nativeRequested && !homRequested &&
+        !mergeRequested && !parallelRequested && !pairedRequested && !suiteRun &&
+        !rowsRun && !pipeRun && !archRun;
+    const auto& groundLevel=ground::level;
+    if(groundRequested && groundLevel.screens && b_loaded && knownState && copvrMultiviewFBO &&
+        o.gbuffer_opt && !o.albedo_wo && split && shareTrees && !copvr_optics_pass() &&
+        Target->rt_MSAADepth->fmt==D3DFMT_D24S8 && Target->rt_MSAADepth->sampleCount==1 &&
+        Target->rt_MSAADepth->dwWidth==Device.dwWidth && Target->rt_MSAADepth->dwHeight==Device.dwHeight &&
+        !validation.active() && !jointClearThisFrame && !alphaRequested && !solidRequested &&
+        !packedRequested && !streamRequested && !packetRequested && !nativeRequested &&
+        !homRequested && !mergeRequested && !parallelRequested && !pairedRequested &&
+        !suiteRun && !rowsRun && !pipeRun && !archRun)
+    {
+        ground::Camera cameras[2];
+        if(terrainCamera(cameras[0],copvr::stereo::cameras[0],groundLevel.subpixelBits) &&
+            terrainCamera(cameras[1],copvr::stereo::cameras[1],groundLevel.subpixelBits))
+            terrainRun.begin(groundLevel.screens.get(),cameras,terrainStats,copvr::r8::enabled(Device.dwFrame));
+    }
+    const bool packGround=terrainRun.screens && !homPrepared && copvr::terrainstream::stream.available() &&
+        copvr::r8::enabled(Device.dwFrame);
+#endif
     unsigned homRemovedEyes{},homSkippedDraws{};
     const auto cullMask=[&](SPass* pass,dxRender_Visual* visual,unsigned original){
         if(!homPrepared)return original;
@@ -752,10 +853,31 @@ bool CRender::copvrRenderPrimaryPair()
     };
     const auto monoRun=[&](int eye,const MaterialRun& run){
         bindPass(eye,run.pass);++monoGroups;
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+        // A non-masked pass can rebind a per-eye target outside set_FB.
+        if(!monoWasMasked && terrainRun.started)terrainRun.screens=nullptr;
+        const bool trackGround=monoWasMasked && terrainBatch(terrainRun,graph.cmd_list,run,eye,copvrMultiviewFBO);
+        if(packGround && monoWasMasked &&
+            groundPackets.submit(graph.cmd_list,run,terrainRun,trackGround,eye,groundCounts))return;
+#endif
         if((suiteMode&copvr::suite::terrain)&&monoWasMasked&&
             copvr::multiview::programs.at(run.pass->pp->pp).alternate&&copvr::multiview::tables(run.pass).alternate)
             terrainDraws+=unsigned(run.items->size());
-        for(const auto& item:*run.items){if(!cullMask(run.pass,item.pVisual,1u<<eye))continue;item.pVisual->Render(graph.cmd_list,drawLod(item.ssa),false);if(stateful(item.pVisual))(eye?rightLods:leftLods).push_back({item.pVisual,getLod(item.pVisual)});}
+        for(const auto& item:*run.items){
+            if(!cullMask(run.pass,item.pVisual,1u<<eye))continue;
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+            const auto prior=trackGround?graph.cmd_list.stat.render.calls:0u;
+#endif
+            item.pVisual->Render(graph.cmd_list,drawLod(item.ssa),false);
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+            if(trackGround && graph.cmd_list.stat.render.calls==prior+1){
+                const double t=terrainRun.measure?ground::Run::clock():0.;
+                submittedTerrain(terrainRun.screens[eye],item.pVisual);
+                if(terrainRun.measure)terrainRun.cpuMs+=ground::Run::clock()-t;
+            }
+#endif
+            captureLod(eye?rightLods:leftLods,item);
+        }
     };
     copvr::treestream::Scope streamScope(streamEnabled&&knownState,Device.dwFrame);
     treeStreamLeaves.clear();treeStreamRecords.clear();treeStreamBatches.clear();
@@ -874,7 +996,7 @@ bool CRender::copvrRenderPrimaryPair()
                 packetBindings.restore(packet);
                 for(size_t n=packet.firstRecord;n<size_t(packet.firstRecord)+packet.recordCount;++n){const auto& leaf=materialPackets.leaves[n];
                     if(program.tree)graph.cmd_list.stat.r.s_flora.add(leaf.vertices);else graph.cmd_list.stat.r.s_static.add(leaf.vertices);
-                    if(stateful(leaf.visual)){if(leaf.visual->getType()==MT_PROGRESSIVE)static_cast<FProgressive*>(leaf.visual)->restore_stereo_lod_state(leaf.lod);else static_cast<FTreeVisual_PM*>(leaf.visual)->restore_stereo_lod_state(leaf.lod);
+                    if(leaf.visual->Type==MT_PROGRESSIVE||leaf.visual->Type==MT_TREE_PM){if(leaf.visual->Type==MT_PROGRESSIVE)static_cast<FProgressive*>(leaf.visual)->restore_stereo_lod_state(leaf.lod);else static_cast<FTreeVisual_PM*>(leaf.visual)->restore_stereo_lod_state(leaf.lod);
                         const LodState state{leaf.visual,leaf.lod};(leaf.eye?rightLods:leftLods).push_back(state);if(leaf.mask==3)rightLods.push_back(state);}
                     if(leaf.mask==3){++shared;if(program.tree)++sharedTrees;}else ++maskedDraws;
                 }
@@ -905,6 +1027,12 @@ bool CRender::copvrRenderPrimaryPair()
                         if(archDraws.equal)leafPlan.swap(planned);
                     }else{
                         planSharedLeaves(run,rightRun,program.tree);
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+                        // Keep the original material/normal plan and both eye LOD histories.
+                        if(pairProgressive && !program.tree && !program.terrain && program.maskLocation>=0)
+                            copvr::progressive::compact<FProgressive>(*run.items,*rightRun.items,
+                                leafPlan,MT_PROGRESSIVE,drawLod,pmSavings);
+#endif
                         if(archOrder&&!program.tree&&archDraws.eligible(run))archDraws.front(leafPlan,run,rightRun,0);
                     }
                 }
@@ -912,7 +1040,34 @@ bool CRender::copvrRenderPrimaryPair()
                     (!std::memcmp(&hudState[0].hemi,&hudState[1].hemi,sizeof(hudState[0].hemi)) &&
                      !std::memcmp(&hudState[0].sun,&hudState[1].sun,sizeof(hudState[0].sun))));
                 const bool rows=rowsEnabled && program.rowObject && (program.rowChecked||validation.active());
-                const auto object=rows?program.rowObject:(streamed?program.streamed:(earlyAlpha?program.alphaObject:program.object));
+                bool worldLeaves=false;
+                bool streamLeaves=false,compactLeaves=false;
+#if defined(XR_PLATFORM_ANDROID)
+                // Select once per material. A partial buffer, a dynamic copy,
+                // or a changed lighting scale keeps the entire run on stock.
+                // Do not mix this with the independent experimental planners.
+                if (program.leafObject && !leafPlan.empty() && !rows && !earlyAlpha &&
+                    !streamRequested && !packedRequested && !packetRequested && !nativeRequested &&
+                    !homRequested && !mergeEnabled && !pairedRequested)
+                {
+                    // jointMaterial guarantees the same static s_base (.w),
+                    // and packet_lmaterial sets .z to zero. Keep .xy paired too.
+                    const bool lighting=!program.leafCommon || copvr::worldleaf::sameLighting(
+                        hudState[0].hemi,hudState[0].sun,hudState[1].hemi,hudState[1].sun);
+                    worldLeaves=lighting && std::all_of(leafPlan.begin(),leafPlan.end(),[&](const auto& leaf){
+                        const auto& item=leaf.left!=copvr::MaterialStereoStep::missing ?
+                            (*run.items)[leaf.left] : (*rightRun.items)[leaf.right];
+                        return (item.visualType==MT_TREE_ST || item.visualType==MT_TREE_PM) &&
+                            static_cast<FTreeVisual*>(item.pVisual)->worldLeafReady();
+                    });
+                    if (!worldLeaves) ++worldFallback;
+                    compactLeaves=worldLeaves && r8Leaves && program.leafCompact;
+                }
+#endif
+                const auto leafMask=compactLeaves?program.compactMask:program.leafMask;
+                auto& leafLastMask=compactLeaves?program.compactLastMask:program.leafLastMask;
+                const auto object=worldLeaves?(compactLeaves?program.leafCompact:program.leafObject):
+                    (rows?program.rowObject:(streamed?program.streamed:(earlyAlpha?program.alphaObject:program.object)));
                 if(earlyAlpha)++alphaGroups;
                 if(program.sharedOwner!=pass||program.sharedFrame!=Device.dwFrame||program.sharedObject!=object){auto& tables=copvr::multiview::tables(pass,streamed);
                     // The linked multiview program retains both eye uniforms even
@@ -975,7 +1130,7 @@ bool CRender::copvrRenderPrimaryPair()
                             graph.cmd_list.set_xform_world(Fidentity);
                             graph.cmd_list.set_FB(copvrMultiviewFBO);
                             graph.cmd_list.set_multiview_pass(pass,object,
-                                (rows?tables.rows[eye]:(streamed?tables.streamed[eye]:(earlyAlpha?tables.alpha[eye]:tables.shared[eye])))._get());
+                                (worldLeaves?(compactLeaves?tables.compactLeaves[eye]:tables.leaves[eye]):(rows?tables.rows[eye]:(streamed?tables.streamed[eye]:(earlyAlpha?tables.alpha[eye]:tables.shared[eye]))))._get());
                             graph.cmd_list.apply_lmaterial();
                         }
                     }
@@ -987,9 +1142,19 @@ bool CRender::copvrRenderPrimaryPair()
                     // view-dependent local transform needs a second upload;
                     // world, wind and baked lighting remain original scalars.
                     install(1);auto& treeTables=copvr::multiview::tables(pass);
-                    auto* activeTables=rows?treeTables.rows:(earlyAlpha?treeTables.alpha:treeTables.shared);
+                    auto* activeTables=worldLeaves?(compactLeaves?treeTables.compactLeaves:treeTables.leaves):(rows?treeTables.rows:(earlyAlpha?treeTables.alpha:treeTables.shared));
                     graph.cmd_list.set_Constants(activeTables[1]._get());
-                    if(!rows)leftTreeView=activeTables[0]->get("m_xform_v");
+                    if(worldLeaves){
+#if defined(XR_PLATFORM_ANDROID)
+                        const auto& start=leafPlan.front();
+                        const auto& item=start.left!=copvr::MaterialStereoStep::missing ?
+                            (*run.items)[start.left] : (*rightRun.items)[start.right];
+                        // Only the shared wave, time and wind constants remain.
+                        static_cast<FTreeVisual*>(item.pVisual)->FTreeVisual::Render(graph.cmd_list,0.f,false);
+                        ++worldGroups;
+#endif
+                    }
+                    else if(!rows)leftTreeView=activeTables[0]->get("m_xform_v");
                     else{
                         ++rowGroups;
                         if(validation.active())rowChecks.push_back(&program);
@@ -998,6 +1163,15 @@ bool CRender::copvrRenderPrimaryPair()
                 monoPass=nullptr;
                 const double rowBound=rowsProfile?copvr::profileClockMs():0.;
                 const auto rowFirst=rowsProfile&&program.tree?copvr_gl_submit_count():0ull;
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+                // Only earlier terrain ranges in this FBO can contribute.
+                // Leave the entire immutable leaf plan and masks in place.
+                ground::Run* terrainForLeaves=worldLeaves && program.terrainLeaf && terrainRun.screens &&
+                    graph.cmd_list.terrainDepthState(copvrMultiviewFBO,object,Device.dwWidth,Device.dwHeight) &&
+                    terrainRun.seal(CBackend::terrainDepthStamp())?&terrainRun:nullptr;
+                streamLeaves=worldLeaves && r8Leaves && program.leafCommon && leafMask>=0 && leafPlan.size()>=4;
+                copvr::leafpackets::Run leafRun{nullptr,leafMask,&leafLastMask,&leafCounters};
+#endif
                 // Reuse the original ordered stereo leaf plan and BOTH pass tables.
                 // A cold or unsupported material falls through as a whole.
                 if(nativePrepared&&nativePrimary.prepare(stepIndex,*run.items,*rightRun.items,program)
@@ -1039,7 +1213,12 @@ bool CRender::copvrRenderPrimaryPair()
                     const unsigned eye=leaf.left!=copvr::MaterialStereoStep::missing?0:1;const auto& item=eye?(*rightRun.items)[leaf.right]:(*run.items)[leaf.left];
                     const unsigned mask=cullMask(pass,item.pVisual,bothLeaf?3u:1u<<eye);
                     if(!mask)continue;
-                    if(rows){
+                    if(worldLeaves){
+                        if(!streamLeaves && leafLastMask!=int(mask)){
+                            glUniform1i(leafMask,GLint(mask));
+                            leafLastMask=int(mask);
+                        }
+                    }else if(rows){
                         if(program.rowLastMask!=int(mask)){
                             glUniform1i(program.rowMask,GLint(mask));program.rowLastMask=int(mask);
                         }
@@ -1058,19 +1237,43 @@ bool CRender::copvrRenderPrimaryPair()
                         ++alphaDraws;
                         alphaTrees+=unsigned(program.tree);
                     }else copvr::multiview::viewMask(program,mask);
-                    if(program.tree&&leftTreeView){Fmatrix view;static_cast<FTreeVisual*>(item.pVisual)->stereo_view_transform(view,copvr::stereo::cameras[0].view);graph.cmd_list.set_c(leftTreeView._get(),view);}
-                    item.pVisual->Render(graph.cmd_list,drawLod(item.ssa),false);
-                    if(stateful(item.pVisual)){
-                        const LodState state{item.pVisual,getLod(item.pVisual)};(eye?rightLods:leftLods).push_back(state);
-                        if(bothLeaf)rightLods.push_back(state);
+                    if(program.tree&&leftTreeView){
+#if defined(XR_PLATFORM_ANDROID)
+                        if(batchTrees && !GLAD_GL_ARB_separate_shader_objects && !earlyAlpha && object==program.object)
+                            graph.cmd_list.tree.stereoLeftView=leftTreeView._get();
+                        else
+#endif
+                        {
+                            Fmatrix view;
+                            static_cast<FTreeVisual*>(item.pVisual)->stereo_view_transform(view,copvr::stereo::cameras[0].view);
+                            graph.cmd_list.set_c(leftTreeView._get(),view);
+                        }
                     }
+#if defined(XR_PLATFORM_ANDROID)
+                    if(worldLeaves){
+                        static_cast<FTreeVisual*>(item.pVisual)->renderWorldLeaf(graph.cmd_list,drawLod(item.ssa),mask,
+                            terrainForLeaves,streamLeaves?&leafRun:nullptr);
+                        ++worldDraws;
+                    }else
+#endif
+                        item.pVisual->Render(graph.cmd_list,drawLod(item.ssa),false);
+#if defined(XR_PLATFORM_ANDROID)
+                    graph.cmd_list.tree.stereoLeftView=nullptr;
+#endif
+                    auto& states=eye?rightLods:leftLods;
+                    captureLod(states,item);
+                    if(bothLeaf&&(item.visualType==MT_PROGRESSIVE || item.visualType==MT_TREE_PM))
+                        rightLods.push_back(states.back());
                     if(mergeEnabled&&bothLeaf){
                         stereoMerge.terrain+=unsigned(program.terrain);
-                        stereoMerge.progressive+=unsigned(item.pVisual->getType()==MT_PROGRESSIVE);
+                        stereoMerge.progressive+=unsigned(item.visualType==MT_PROGRESSIVE);
                     }
                     if(bothLeaf&&program.tree)++sharedTrees;
                     if(bothLeaf)++shared;else ++maskedDraws;
                 }
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+                if(streamLeaves)leafRun.flush(graph.cmd_list,g_boundVertexArray);
+#endif
                 if(rowsProfile){
                     const double elapsed=copvr::profileClockMs()-rowBound;
                     rowBinds+=rowBound-rowStart;
@@ -1357,6 +1560,33 @@ bool CRender::copvrRenderPrimaryPair()
         std::snprintf(text,sizeof(text),"frame=%u left=%u right=%u shared=%u saved_draws=%u left_groups=%zu right_groups=%zu shared_groups=%u mono_groups=%u plan_ms=%.6f known_state=%u masked_draws=%u masked_groups=%u mono_fbo_groups=%u saved_trees=%u trees_enabled=%u",Device.dwFrame,leftCount,rightCount,shared,shared,leftRuns.size(),rightRuns.size(),sharedGroups,monoGroups,planMs,unsigned(knownState),maskedDraws,maskedGroups,monoFboGroups,sharedTrees,unsigned(shareTrees));
         copvr::profileEvent("optimization","joint_material_primary",text);
     }
+#if defined(XR_PLATFORM_ANDROID)
+    const auto& uploads=graph.cmd_list.tree.uploads;
+    if(uploads.sample)
+        Msg("* CoPVR XR_TREES frame=%u shared=%u candidates=%u batched=%u scalarCalls=%u packets=%u",
+            Device.dwFrame,sharedTrees,uploads.candidates,uploads.batched,uploads.scalarCalls,uploads.packets);
+#if defined(XR_RENDER_GLES)
+    if(uploads.sample && copvr::worldleaf::linkedPrograms)
+        Msg("* CoPVR XR_LEAVES frame=%u groups=%u draws=%u fallback_groups=%u r8=%u ranges=%u streamed_draws=%u uploads=%u bytes=%u fallback_draws=%u",
+            Device.dwFrame,worldGroups,worldDraws,worldFallback,unsigned(r8Leaves),leafCounters.ranges,
+            leafCounters.draws,leafCounters.uploads,2u*leafCounters.indices,leafCounters.fallback);
+    if(terrainStats)
+    {
+        Msg("* CoPVR XR_PROGRESSIVE frame=%u active=%u pairs=%u saved_triangles=%u",
+            Device.dwFrame,unsigned(pairProgressive),pmSavings.pairs,pmSavings.triangles);
+        Msg("* CoPVR XR_TERRAIN_BATCH frame=%u active=%u ranges=%u draws=%u indices=%u",
+            Device.dwFrame,unsigned(packGround),groundCounts.before,groundCounts.after,groundCounts.indices);
+        const auto* screens=terrainRun.measure?groundLevel.screens.get():nullptr;
+        Msg("* CoPVR XR_TERRAIN frame=%u resources=%zu active=%u started=%u sealed=%u invalidated=%u ready=%u sources=%u triangles=%u leaf_tests=%u skipped_draws=%u skipped_triangles=%u cpu_ms=%.4f",
+            Device.dwFrame,groundLevel.bindings.size(),unsigned(terrainRun.measure),unsigned(terrainRun.started),
+            unsigned(terrainRun.closed),unsigned(terrainRun.started&&!terrainRun.screens),
+            screens?unsigned(screens[0].ready)+2u*unsigned(screens[1].ready):0u,
+            screens?screens[0].stats.calls+screens[1].stats.calls:0u,
+            screens?screens[0].stats.triangles+screens[1].stats.triangles:0u,
+            terrainRun.attempts,terrainRun.skipped,terrainRun.triangles,terrainRun.cpuMs);
+    }
+#endif
+#endif
     return true;
 }
 }

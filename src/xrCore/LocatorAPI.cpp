@@ -15,6 +15,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include "copvr/quest_language.hpp"
+#include "copvr/npc_sound_catalog.hpp"
 #else
 #include <glob.h>
 #endif
@@ -167,6 +168,11 @@ CLocatorAPI::CLocatorAPI() :
 #endif // CONFIG_PROFILE_LOCKS
 {
     m_Flags.zero();
+#if defined(XR_PLATFORM_ANDROID)
+    if (Core.Params && std::strstr(Core.Params, "-copvr_voice_lookup")
+        && !std::strstr(Core.Params, "-copvr_no_voice_catalog"))
+        m_soundCatalog.reset(new (std::nothrow) copvr::npc_audio::SoundCatalog);
+#endif
 #if defined(XR_PLATFORM_WINDOWS)
     // get page size
     SYSTEM_INFO sys_inf;
@@ -219,6 +225,9 @@ const CLocatorAPI::file* CLocatorAPI::Register(
     desc.size_compressed = size_compressed;
     desc.modif = modif & ~u32(0x3);
     // Msg("registering file %s - %d", name, size_real);
+#if defined(XR_PLATFORM_ANDROID)
+    auto catalogLock = copvr::npc_audio::SoundCatalog::guard(m_soundCatalog.get());
+#endif
     // if file already exist - update info
     files_it I = m_files.find(desc);
     if (I != m_files.end())
@@ -236,6 +245,12 @@ const CLocatorAPI::file* CLocatorAPI::Register(
         desc.name = xr_strdup(desc.name);
     }
 
+#if defined(XR_PLATFORM_ANDROID)
+    // An in-place refresh above preserves the name. A new member can
+    // change several stems, e.g. clip2.ogg also belongs to clip.
+    if (m_soundCatalog)
+        m_soundCatalog->invalidateLocked();
+#endif
     // otherwise insert file
     auto result = m_files.insert(desc).first;
 
@@ -529,7 +544,7 @@ void CLocatorAPI::ProcessArchive(pcstr _path)
     ZoneScoped;
 
 #if defined(XR_PLATFORM_ANDROID)
-    if (copvr::language::skipVoice(copvr::language::requested(Core.Params), _path, [](const std::string& file) {
+    if (copvr::language::skipVoice(copvr::language::voice(Core.Params), _path, [](const std::string& file) {
             struct stat info{};
             return stat(file.c_str(), &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0 &&
                    access(file.c_str(), R_OK) == 0;
@@ -568,6 +583,9 @@ void CLocatorAPI::ProcessArchive(pcstr _path)
 
 void CLocatorAPI::unload_archive(CLocatorAPI::archive& A)
 {
+#if defined(XR_PLATFORM_ANDROID)
+    auto catalogLock = copvr::npc_audio::SoundCatalog::guard(m_soundCatalog.get(), true);
+#endif
     files_it I = m_files.begin();
     for (; I != m_files.end(); ++I)
     {
@@ -1138,6 +1156,9 @@ void CLocatorAPI::_initialize(u32 flags, pcstr target_folder, pcstr fs_name)
 
 void CLocatorAPI::_destroy()
 {
+#if defined(XR_PLATFORM_ANDROID)
+    auto catalogLock = copvr::npc_audio::SoundCatalog::guard(m_soundCatalog.get(), true);
+#endif
     ZoneScoped;
 
     for (auto& it : m_files)
@@ -1165,6 +1186,36 @@ void CLocatorAPI::_destroy()
     _dump_open_files(1);
     CloseLog();
 }
+
+#if defined(XR_PLATFORM_ANDROID)
+bool CLocatorAPI::query_sound_series(pcstr stem, copvr::npc_audio::SoundSeries& result)
+{
+    auto catalogLock = copvr::npc_audio::SoundCatalog::guard(m_soundCatalog.get());
+    // Match the exact, case-stable virtual path branch of FS_Path::_update.
+    // Mixed-case names can take a different external-file branch per suffix.
+    if (!stem || !*stem || m_Flags.is(flNeedRescan))
+        return false;
+    const auto length = std::strlen(stem);
+    FS_Path* sounds = nullptr;
+    if (length > 220 || !get_path("$game_sounds$", &sounds) || !sounds || !sounds->m_Path)
+        return false;
+    string_path path;
+    const auto rootLength = std::strlen(sounds->m_Path);
+    if (rootLength + length + sizeof("127.ogg") > sizeof(path))
+        return false;
+    std::memcpy(path, sounds->m_Path, rootLength);
+    std::memcpy(path + rootLength, stem, length + 1);
+    if (std::strcmp(xr_strlwr(path + rootLength), stem) != 0)
+        return false;
+    file key{};
+    key.name = path;
+    const auto scan = [&](copvr::npc_audio::SoundSeries& value)
+    {
+        return value.collect(path, m_files.lower_bound(key), m_files.end(), [](const file& item) { return item.name; });
+    };
+    return m_soundCatalog ? m_soundCatalog->queryLocked({path, rootLength + length}, result, scan) : scan(result);
+}
+#endif
 
 const CLocatorAPI::file* CLocatorAPI::GetFileDesc(pcstr path)
 {
@@ -1771,6 +1822,9 @@ CLocatorAPI::files_it CLocatorAPI::file_find_it(pcstr fname)
 
 bool CLocatorAPI::dir_delete(pcstr initial, pcstr nm, bool remove_files)
 {
+#if defined(XR_PLATFORM_ANDROID)
+    auto catalogLock = copvr::npc_audio::SoundCatalog::guard(m_soundCatalog.get(), true);
+#endif
     string_path fpath;
     if (initial && initial[0])
         update_path(fpath, initial, nm);
@@ -1823,6 +1877,9 @@ bool CLocatorAPI::dir_delete(pcstr initial, pcstr nm, bool remove_files)
 
 void CLocatorAPI::file_delete(pcstr path, pcstr nm)
 {
+#if defined(XR_PLATFORM_ANDROID)
+    auto catalogLock = copvr::npc_audio::SoundCatalog::guard(m_soundCatalog.get(), true);
+#endif
     string_path fname;
     if (path && path[0])
         update_path(fname, path, nm);
@@ -1860,6 +1917,9 @@ void CLocatorAPI::file_copy(pcstr src, pcstr dest)
 
 void CLocatorAPI::file_rename(pcstr src, pcstr dest, bool overwrite)
 {
+#if defined(XR_PLATFORM_ANDROID)
+    auto catalogLock = copvr::npc_audio::SoundCatalog::guard(m_soundCatalog.get(), true);
+#endif
     files_it S = file_find_it(src);
     if (S != m_files.end())
     {
@@ -1910,6 +1970,9 @@ bool CLocatorAPI::path_exist(pcstr path)
 
 FS_Path* CLocatorAPI::append_path(pcstr path_alias, pcstr root, pcstr add, bool recursive)
 {
+#if defined(XR_PLATFORM_ANDROID)
+    auto catalogLock = copvr::npc_audio::SoundCatalog::guard(m_soundCatalog.get(), true);
+#endif
     VERIFY(root /**&&root[0]**/);
     VERIFY(false == path_exist(path_alias));
     FS_Path* P = xr_new<FS_Path>(root, add, nullptr, nullptr, 0);
@@ -1995,6 +2058,9 @@ void CLocatorAPI::set_file_age(pcstr nm, u32 age)
 
 void CLocatorAPI::rescan_path(pcstr full_path, bool bRecurse)
 {
+#if defined(XR_PLATFORM_ANDROID)
+    auto catalogLock = copvr::npc_audio::SoundCatalog::guard(m_soundCatalog.get(), true);
+#endif
     file desc;
     desc.name = full_path;
     files_it I = m_files.lower_bound(desc);
@@ -2026,6 +2092,9 @@ void CLocatorAPI::rescan_path(pcstr full_path, bool bRecurse)
 
 void CLocatorAPI::rescan_pathes()
 {
+#if defined(XR_PLATFORM_ANDROID)
+    auto catalogLock = copvr::npc_audio::SoundCatalog::guard(m_soundCatalog.get(), true);
+#endif
     m_Flags.set(flNeedRescan, false);
     for (const auto& it : m_paths)
     {

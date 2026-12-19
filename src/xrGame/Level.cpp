@@ -8,6 +8,9 @@
 #include "copvr/native_discarded_physics.hpp"
 #include "copvr/benchmark_environment_clock.hpp"
 #include "copvr/game_cpu_profile.hpp"
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
 #include "copvr/spawn_profile.hpp"
 #include "copvr/npc_sound_warmup.hpp"
 #include "copvr/perf_ab_experiment.hpp"
@@ -23,6 +26,9 @@
 #include "Level_Bullet_Manager.h"
 #include "xrScriptEngine/script_process.hpp"
 #include "xrScriptEngine/script_engine.hpp"
+#if defined(__ANDROID__)
+#include "copvr/npc_script_warmup.hpp"
+#endif
 #include "team_base_zone.h"
 #include "InfoPortion.h"
 #include "xrAICore/Navigation/PatrolPath/patrol_path_storage.h"
@@ -313,6 +319,17 @@ void CLevel::cl_Process_Event(u16 dest, u16 type, NET_Packet& P)
     }
 }
 
+#if defined(__ANDROID__)
+namespace
+{
+bool measureGameplayStalls()
+{
+    static const bool enabled = std::strstr(Core.Params, "-copvr_pace_stats") != nullptr;
+    return enabled && !Device.dwPrecacheFrame && !load_screen_renderer.IsActive();
+}
+}
+#endif
+
 void CLevel::ProcessGameEvents()
 {
     ZoneScoped;
@@ -321,6 +338,11 @@ void CLevel::ProcessGameEvents()
     {
         NET_Packet P;
         u32 svT = timeServer() - NET_Latency;
+#if defined(__ANDROID__)
+        double spawnMs = 0., longestSpawnMs = 0.;
+        unsigned spawnCount = 0;
+        copvr::npc_script::Stats spawnStats;
+#endif
         while (game_events->available(svT))
         {
             u16 ID, dest, type;
@@ -332,7 +354,23 @@ void CLevel::ProcessGameEvents()
                 u16 dummy16;
                 P.r_begin(dummy16);
                 copvr::GameCpuSpan cpuSpawn("events.spawn",Device.dwFrame);
+#if defined(__ANDROID__)
+                // No clock reads on ordinary frames or while loading.
+                const bool measure = bReady && measureGameplayStalls() && g_loading_events.empty();
+                copvr::npc_script::SpawnScope spawnScope(measure ? &spawnStats : nullptr);
+                const double started = measure ? copvr::profileClockMs() : 0.;
+#endif
                 cl_Process_Spawn(P);
+#if defined(__ANDROID__)
+                if (measure)
+                {
+                    const double duration = copvr::profileClockMs() - started;
+                    ++spawnCount;
+                    spawnMs += duration;
+                    if (duration > longestSpawnMs)
+                        longestSpawnMs = duration;
+                }
+#endif
                 break;
             }
             case M_EVENT:
@@ -387,6 +425,13 @@ void CLevel::ProcessGameEvents()
             }
             }
         }
+#if defined(__ANDROID__)
+        if (spawnMs >= 8.)
+            __android_log_print(ANDROID_LOG_INFO, "OpenXRay", "* CoPVR XR_SPAWN frame=%u count=%u totalMs=%.3f longestMs=%.3f "
+                "binderMs=%.3f voiceMs=%.3f luaWarm=%u luaParsed=%u",
+                Device.dwFrame, spawnCount, spawnMs, longestSpawnMs, spawnStats.binderMs, spawnStats.voiceMs,
+                spawnStats.hits, spawnStats.parses);
+#endif
     }
     if (OnServer() && GameID() != eGameIDSingle)
         Game().m_WeaponUsageStatistic->Send_Check_Respond();
@@ -613,8 +658,9 @@ extern "C" lua_State* copvr_pipeline_current_vm()
     return GEnv.ScriptEngine ? GEnv.ScriptEngine->lua() : nullptr;
 }
 #endif
-namespace { unsigned gcPrefetchL1Active{}; thread_local unsigned gcOnePassActive{}; }
+namespace { unsigned gcPrefetchL1Active{}; thread_local unsigned gcOnePassActive{}, gcRemarkActive{}; }
 extern "C" unsigned xray_lua_gc_onepass() { return gcOnePassActive; }
+extern "C" unsigned xray_lua_gc_remark() { return gcRemarkActive; }
 extern "C" unsigned xray_lua_gc_prefetch_l1() { return gcPrefetchL1Active; }
 extern "C" void xray_lua_gc_prefetch_stats(unsigned phase,unsigned l1,uint64_t entries)
 {
@@ -624,8 +670,20 @@ extern "C" void xray_lua_gc_prefetch_stats(unsigned phase,unsigned l1,uint64_t e
         static_cast<unsigned long long>(entries));
     copvr::profileEvent("lua_gc","userdata_prefetch_policy",text);
 }
+namespace
+{
+thread_local uint64_t gcPeakNs{};
+thread_local unsigned gcPeakPhase{};
+}
 extern "C" void xray_lua_gc_slow_stage(unsigned phase, uint64_t durationNs, uint64_t heapBytes)
 {
+    // Reuse LuaJIT's existing timings. Nested atomic subphases (6+) overlap
+    // their parent. Never log from inside the collector's critical section.
+    if (phase < 6 && durationNs >= 8000000 && durationNs > gcPeakNs)
+    {
+        gcPeakNs = durationNs;
+        gcPeakPhase = phase;
+    }
     const char* directory = std::getenv("COPVR_PROFILE_DIR");
     if (!directory || !directory[0]) return;
     const char* names[] = {"lua.gc.pause", "lua.gc.propagate", "lua.gc.atomic",
@@ -653,14 +711,22 @@ void CLevel::script_gc()
     copvr::GameCpuSpan cpuGc("lua.gc_step",Device.dwFrame);
     AIStats.LuaGC.Begin();
 #if defined(__ANDROID__)
+    gcPeakNs = 0;
     static const bool prefetchRequested=std::strstr(Core.Params,"-copvr_gc_prefetch")!=nullptr;
     static const bool prefetchAB=std::strstr(Core.Params,"-copvr_gc_prefetch_ab")!=nullptr;
     gcPrefetchL1Active=prefetchRequested;
     static const bool onePassAB = std::strstr(Core.Params, "-copvr_gc_onepass_ab") &&
         !std::strstr(Core.Params, "-copvr_render_suite") && !prefetchAB && std::getenv("COPVR_PROFILE_DIR");
     const unsigned archMode=copvr::arch::published.load(std::memory_order_relaxed);
-    gcOnePassActive=(archMode&copvr::arch::collector)!=0;
-    if (gcOnePassActive && copvr::profileDetailedFrame(Device.dwFrame)) {
+    // One-pass selection is implemented inside LuaJIT. It still falls back
+    // for an incomplete traversal plan or a pending finalizer queue.
+    static const bool playCollector = std::strstr(Core.Params, "-copvr_gc_compact") &&
+        !std::strstr(Core.Params, "-copvr_arch") && !std::strstr(Core.Params, "-copvr_frame_pipeline") &&
+        !std::strstr(Core.Params, "-copvr_render_suite") && !prefetchAB && !onePassAB;
+    gcOnePassActive=playCollector || (archMode&copvr::arch::collector)!=0;
+    static const bool remark = playCollector && std::strstr(Core.Params, "-copvr_gc_remark");
+    gcRemarkActive = remark && ps_lua_gc_method == 2;
+    if ((archMode&copvr::arch::collector) && copvr::profileDetailedFrame(Device.dwFrame)) {
         char text[96];
         std::snprintf(text,sizeof text,"frame=%u mode=%u method=%u",Device.dwFrame,archMode,unsigned(ps_lua_gc_method));
         copvr::profileEvent("optimization","arch_gc",text);
@@ -723,8 +789,14 @@ void CLevel::script_gc()
 
 #if defined(__ANDROID__)
     gcOnePassActive = 0;
+    gcRemarkActive = 0;
 #endif
     AIStats.LuaGC.End();
+#if defined(__ANDROID__)
+    if (gcPeakNs && bReady && measureGameplayStalls())
+        __android_log_print(ANDROID_LOG_INFO, "OpenXRay", "* CoPVR XR_GC frame=%u phase=%u stepMs=%.3f",
+            Device.dwFrame, gcPeakPhase, double(gcPeakNs) / 1e6);
+#endif
 }
 
 #ifdef DEBUG_PRECISE_PATH

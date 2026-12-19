@@ -26,4 +26,20 @@ int main() {
     assert(skipVoice("eng", root + "xrussian.db", [&](const std::string& path) {
         return path == root + "xenglish.db";
     }));
+
+    assert(std::string(voice("-copvr_lang_eng -copvr_voice_ukr")) == "ukr");
+    assert(std::string(requested("-copvr_lang_eng -copvr_voice_ukr")) == "eng");
+    assert(std::string(voice("-copvr_lang_rus")) == "rus");
+    assert(!requested("-copvr_lang_rus_extra"));
+    assert(!skipVoice("ukr",root+"xrussian.db",all));
+    assert(!skipVoice("ukr",root+"xukrainian.db",all));
+    assert(skipVoice("ukr",root+"xenglish.db",all));
+    assert(!skipVoice("ukr",root+"xenglish.db",[](const std::string& p){return p.find("xrussian")==std::string::npos;}));
+    assert(skipVoice("ger",root+"xefis_movies.db",all));
+    assert(!skipVoice("ger",root+"xefis_movies.db",none));
+    assert(skipVoice("pol",root+"xrussian.db",all));
+    assert(!skipVoice("pol",root+"xrus_sounds.db",all));
+    assert(!skipVoice("pol",root+"xxpolish_sounds.db",all));
+    assert(!skipVoice("eng",root+"base_sounds.db",all));
+    assert(!skipVoice("rus",root+"custom.db",all));
 }

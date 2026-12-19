@@ -4,6 +4,7 @@
 #include "game_vr_controls.hpp"
 #include "vr_bridge_api.h"
 #include "temporal_api.hpp"
+#include "hud_materials.hpp"
 #include "xrEngine/Environment.h"
 #include "xrEngine/IGame_Persistent.h"
 #include "xrGame/Actor.h"
@@ -501,8 +502,7 @@ inline void renderPdaStrap(const Fmatrix& face, float caseW, float halfThick) {
         return;
     }
 
-    static ui_shader strapShader;
-    if (!strapShader->inited()) strapShader->create("copvr_watch", "$null");
+    auto& strapShader = copvr::HudMaterials<ui_shader>::watch();
 
     Fvector sunDir; sunDir.set(0.35f, 0.85f, 0.38f);
     Fvector envAmb; envAmb.set(0.38f, 0.40f, 0.38f);
@@ -613,8 +613,7 @@ inline void renderPdaStrap(const Fmatrix& face, float caseW, float halfThick) {
 
 // Solid dark glass backing directly inside the 3D PDA screen cutout so live UI never looks transparent
 inline void renderPdaGlassBackdrop(const Fmatrix& face, float x0, float x1, float z0, float z1, float screenY, float lit) {
-    static ui_shader bgShader;
-    if (!bgShader->inited()) bgShader->create("copvr_watch_ui", "$null");
+    auto& bgShader = copvr::HudMaterials<ui_shader>::glass();
 
     const u32 bgCol = color_rgba(
         u32(10.f + 5.f * lit),
@@ -940,8 +939,7 @@ inline void renderForearmPdaScreen(CActor& actor, const Fmatrix& camera) {
 
     // Draw the Z-buffer depth-tested 3D GL quad whenever occluded or at grazing angles
     if (hasCapturedLive && lookDot > 0.02f && !useTimeWarpPda) {
-        static ui_shader pdaScreenShader;
-        if (!pdaScreenShader->inited()) pdaScreenShader->create("copvr_wrist", "$user$copvr_wrist1");
+        auto& pdaScreenShader = copvr::HudMaterials<ui_shader>::pda();
 
         // OpenGL FBO Y=0 is bottom (UI bottom -> v = 1 - vBot; UI top -> v = 1 - vTop)
         const float vGL_Bot = 1.f - vBot;

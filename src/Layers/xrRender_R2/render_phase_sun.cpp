@@ -1,4 +1,7 @@
 #include "stdafx.h"
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+#include "copvr/r8.hpp"
+#endif
 #ifdef XR_RENDER_GLES
 #include "copvr/sun_batch.hpp"
 #endif
@@ -457,11 +460,22 @@ void render_sun::render()
     static const bool batchRequested=std::strstr(Core.Params,"-copvr_sun_batch")!=nullptr;
     static const bool batchAB=std::strstr(Core.Params,"-copvr_sun_batch_ab")!=nullptr;
     static const bool validateBatch=std::strstr(Core.Params,"-copvr_sun_batch_validate")!=nullptr;
-    const int view=batchRequested ? copvr_motion_view_index() : -1;
+#if defined(XR_PLATFORM_ANDROID)
+    static const bool nativeLight = std::strstr(Core.Params, "-copvr_native_light") != nullptr;
+    const auto& cfg = RImplementation.o;
+    const bool nativeOrder = nativeLight && !batchRequested && copvr::r8::enabled(Device.dwFrame) &&
+        !o.mt_calc_enabled && !o.mt_draw_enabled && !cfg.oldshadowcascades && !cfg.sunstatic &&
+        cfg.HW_smap && cfg.gbuffer_opt && !cfg.nvstencil && !ps_r_sun_shafts &&
+        !ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) && !s_vrSunCache.reusing &&
+        copvr::sunbatch::replay.phase == copvr::sunbatch::Check::off;
+#else
+    constexpr bool nativeOrder = false;
+#endif
+    const int view = (batchRequested || nativeOrder) ? copvr_motion_view_index() : -1;
     auto* batchTarget=RImplementation.Target;
     bool grouped=false;
     std::unique_ptr<SunBatchCheck> check;
-    if (batchRequested && !o.mt_draw_enabled && view==0)
+    if ((batchRequested || nativeOrder) && !o.mt_draw_enabled && view==0)
     {
         const auto eligible=[&]() -> unsigned
         {
@@ -471,6 +485,8 @@ void render_sun::render()
             if (!batchTarget || !batchTarget->rt_smap_depth || !batchTarget->rt_smap_depth->pRT ||
                 !batchTarget->rt_smap_depth->pTexture || batchTarget->rt_smap_depth->layered.storage() ||
                 batchTarget->use_minmax_sm_this_frame()) return 2;
+            if (nativeOrder && (batchTarget->rt_smap_depth->fmt != D3DFMT_D24X8 ||
+                batchTarget->rt_smap_depth->sampleCount != 1)) return 2;
             if (s_vrSunCache.smapsize!=opts.smapsize) return 3;
             for (unsigned i=0;i<3;++i)
             {
@@ -478,6 +494,7 @@ void render_sun::render()
                 if (!m || !m->pRT || !s_vrSunCache.valid[i] || s_vrSunCache.reusingCascade[i] ||
                     m->dwWidth!=opts.smapsize || m->dwHeight!=opts.smapsize ||
                     m->fmt!=batchTarget->rt_smap_depth->fmt || m->pRT==batchTarget->rt_smap_depth->pRT) return 4;
+                if (nativeOrder && (m->sampleCount != 1 || m->layered.storage())) return 4;
                 for (unsigned j=0;j<i;++j) if (s_vrSunCache.depth[j]->pRT==m->pRT) return 5;
                 auto& ds=RImplementation.get_context(contexts_ids[i]);
                 if (!ds.mapNormalPasses[1][0].empty() || !ds.mapMatrixPasses[1][0].empty() ||
@@ -486,8 +503,9 @@ void render_sun::render()
             return 0;
         };
         const auto reason=eligible();
-        grouped=copvr::sunbatch::select(Device.dwFrame,batchAB) && reason==0;
-        copvr::sunbatch::report(Device.dwFrame,grouped,grouped?3u:0u,reason);
+        grouped=(nativeOrder || copvr::sunbatch::select(Device.dwFrame,batchAB)) && reason==0;
+        if (batchRequested)
+            copvr::sunbatch::report(Device.dwFrame,grouped,grouped?3u:0u,reason);
         if (grouped && validateBatch && copvr::sunbatch::checkCount<3 && Device.dwFrame>=360 && Device.dwFrame%240==0)
         {
             ++copvr::sunbatch::checkCount;
@@ -659,6 +677,29 @@ void render_sun::render()
 #ifdef XR_RENDER_GLES
         if (grouped)
         {
+#if defined(XR_PLATFORM_ANDROID)
+            if (nativeOrder)
+            {
+                static_assert(SE_SUN_NEAR == 0 && SE_SUN_MIDDLE == 1 && SE_SUN_FAR == 2);
+                // The three maps now live in distinct stereo-cache textures.
+                // Track the whole accumulator pass on one backend. The old
+                // per-graph bindings are stale after the final shadow draw.
+                auto& cmd = RImplementation.get_imm_context().cmd_list;
+                cmd.Invalidate();
+                for (u32 i = 0; i < R__NUM_SUN_CASCADES; ++i)
+                {
+                    ScopedSunSmapOverride guard;
+                    guard.bind(batchTarget->rt_smap_depth._get(), s_vrSunCache.depth[i]->pRT);
+                    batchTarget->rt_smap_depth->set_slice_read(i);
+                    batchTarget->accum_direct_cascade(cmd, i, m_sun_cascades[i].xform,
+                        m_sun_cascades[i ? i - 1 : 0].xform, m_sun_cascades[i].bias);
+                    auto& graph = RImplementation.get_context(contexts_ids[i]);
+                    graph.cmd_list.submit();
+                    RImplementation.release_context(graph.context_id);
+                }
+                return;
+            }
+#endif
             // All three distinct depth textures have been rendered this frame.
             // Each graph has a local backend cache but GLES state is global.
             // Drop local bindings before switching back from the far map.

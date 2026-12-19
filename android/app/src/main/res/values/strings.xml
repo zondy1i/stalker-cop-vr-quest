@@ -22,7 +22,7 @@
     <string name="off">Off</string>
     <string name="warp_target">ASW   %1$d → %2$d Hz</string>
     <string name="files_ready">Game files found</string>
-    <string name="missing_root">Copy the game folder to Quest</string>
+    <string name="missing_root">Install from your library or select a folder</string>
     <string name="missing_file">Missing %1$s</string>
     <string name="permission">Allow file access to find the game</string>
     <string name="guide">Setup guide</string>
@@ -30,10 +30,10 @@
     <string name="play">PLAY IN VR</string>
     <string name="allow">Allow access</string>
     <string name="title_help">Set up in two steps</string>
-    <string name="step1">1   Copy your game folder</string>
-    <string name="help1">Connect Quest to your PC by USB and allow file transfer. Copy the entire Call of Pripyat 1.6.02 folder to the top level of internal shared storage or to Download. Keep the original folder name.</string>
-    <string name="step2">2   Allow access and play</string>
-    <string name="help2">Allow file access. If the launcher finds the folder, press Play in VR. Otherwise, choose the folder containing fsgame.ltx. The APK installs the VR files automatically.</string>
+    <string name="step1">1   Choose an installation method</string>
+    <string name="help1">Allow file access. Choose your store in the launcher, sign in, then select the classic game and a voice language. You can also copy the complete Call of Pripyat 1.6.02 folder to Quest over USB.</string>
+    <string name="step2">2   Launch in VR</string>
+    <string name="help2">After the download the launcher selects the game folder for you. For a manual installation, select the folder containing fsgame.ltx. Press Play in VR to install VR files and start playing.</string>
     <string name="path_label">Selected folder</string>
     <string name="choose">Choose folder</string>
     <string name="reset">Default folder</string>
@@ -47,7 +47,7 @@
     <string name="manual">Enter path</string>
     <string name="files_multiple">Choose a copy of the game</string>
     <string name="choosing">Choose another folder</string>
-    <string name="lang_hint">Game text follows this selection when available. Voice packs are separate.</string>
+    <string name="lang_hint">Set the text and voice languages separately under Text &amp; voices. To add another voice, choose your store and select Add a voice pack only.</string>
     <string name="author">VR port by</string>
     <string name="github">github.com/zondy1i ↗</string>
     <string name="telegram">t.me/zondybtw ↗</string>

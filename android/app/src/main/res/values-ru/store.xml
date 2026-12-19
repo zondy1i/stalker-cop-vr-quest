@@ -1,0 +1,7 @@
+<resources>
+    <string name="install_store">Установка из библиотеки</string>
+    <string name="audio_options">Текст и озвучка</string>
+    <string name="text_language">Текст игры</string>
+    <string name="voice_language">Озвучка</string>
+    <string name="voices_hint">Добавить озвучку можно через магазин. Если перевода нет, игра выберет доступный текст.</string>
+</resources>

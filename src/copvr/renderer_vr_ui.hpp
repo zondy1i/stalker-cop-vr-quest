@@ -232,11 +232,34 @@ extern "C" void* copvr_get_wrist_texture(int side) {
 
 // Upload 512x512 Casio watch OLED RGBA8 canvas into a mipmapped GL_TEXTURE_2D bound as "$user$copvr_watch_oled"
 // so the watch display renders directly inside the 3D scene with full per-pixel hardware Z-buffer depth testing!
+#if defined(XR_PLATFORM_ANDROID)
+extern "C" unsigned copvr_gl_submit_watch_sync(unsigned, unsigned, unsigned, const void*);
+#endif
 extern "C" int copvr_watch_upload_rgba(const uint8_t* rgba, uint32_t w, uint32_t h, int dirty) {
     if (!rgba || !w || !h) return 0;
     const bool needCreate = (!copvrWatchGlTex || !copvrWatchTex || copvrWatchW != w || copvrWatchH != h);
     if (!needCreate && !dirty) return 1;
 
+#if defined(XR_PLATFORM_ANDROID)
+    // Keep resource management on the producer. The GL owner preserves
+    // unpack/PBO state in one synchronous packet, even on first creation.
+    if (needCreate) {
+        if (copvrWatchTex) copvrWatchTex->surface_set(GL_TEXTURE_2D, 0);
+        if (copvrWatchGlTex) glDeleteTextures(1, &copvrWatchGlTex);
+        copvrWatchGlTex = 0;
+    }
+    const auto texture = copvr_gl_submit_watch_sync(copvrWatchGlTex, w, h, rgba);
+    if (!texture) return 0;
+    if (needCreate) {
+        copvrWatchGlTex = texture;
+        copvrWatchW = w;
+        copvrWatchH = h;
+        copvrWatchTex = RImplementation.Resources->_CreateTexture("$user$copvr_watch_oled");
+        copvrWatchTex->surface_set(GL_TEXTURE_2D, copvrWatchGlTex);
+        copvrWatchTex->size_set(w, h);
+    }
+    return 1;
+#else
     GLint prevActive = GL_TEXTURE0, prevBind = 0, prevUnpack = 4;
     glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActive);
     glActiveTexture(GL_TEXTURE0);
@@ -274,5 +297,17 @@ extern "C" int copvr_watch_upload_rgba(const uint8_t* rgba, uint32_t w, uint32_t
     glBindTexture(GL_TEXTURE_2D, GLuint(prevBind));
     glActiveTexture(GLenum(prevActive));
     return 1;
+#endif
 }
+#if defined(XR_PLATFORM_ANDROID)
+// Generic callers above can free or change their source immediately.
+// Only the game's persistent canvas is protected by copvr_watch_begin_write.
+extern "C" int copvr_gl_submit_watch_rgba(unsigned, unsigned, unsigned, const void*);
+extern "C" int copvr_watch_upload_static_rgba(const uint8_t* rgba, uint32_t w, uint32_t h, int dirty) {
+    if (dirty && copvrWatchGlTex && copvrWatchTex && copvrWatchW == w && copvrWatchH == h &&
+        copvr_gl_submit_watch_rgba(copvrWatchGlTex, w, h, rgba))
+        return 1;
+    return copvr_watch_upload_rgba(rgba, w, h, dirty);
+}
+#endif
 #endif

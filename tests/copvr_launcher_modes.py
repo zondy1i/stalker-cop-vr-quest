@@ -25,10 +25,14 @@ class ModeTest {
         boolean[] states = {false,true};
         for (boolean quest2 : states) {
             QuestProfile p = new QuestProfile(quest2);
+            assert p.defaultWarp()==quest2;
+            assert p.refreshKey().equals(quest2 ? "vr_refresh_hz" : "native_vr_refresh_hz");
+            assert p.warpKey().equals(quest2 ? "app_warp" : "native_app_warp");
             int[] sizes = quest2 ? new int[]{1024,1152,1280} : new int[]{1184,1376,1536};
             for (int preset=0; preset<3; ++preset) {
                 int eye = sizes[preset];
                 assert p.eyeSize(preset)==eye;
+                assert "off".equals(p.cvars(preset).get("r2_soft_water"));
                 assert "off".equals(p.cvars(preset).get("copvr_show_interaction_zones"));
                 for (boolean ru : states) for (boolean warp : states)
                 for (boolean smooth : states) for (int hz : new int[]{72,90}) {
@@ -36,13 +40,27 @@ class ModeTest {
                     assert a.contains("-copvr_eye "+eye+"x"+eye+" -copvr_hz "+hz);
                     assert a.contains("-copvr_smooth_turn")==smooth;
                     assert a.contains("-copvr_appsw")==warp;
+                    assert a.contains("-copvr_warm_hud")!=quest2;
+                    assert a.contains("-copvr_particle_pool")!=quest2;
+                    assert a.contains("-copvr_voice_lookup")!=quest2;
+                    assert a.contains("-copvr_grass_pairs")==(!quest2 && !warp);
+                    assert a.contains("-copvr_native_light")==(!quest2 && !warp && preset==1);
+                    assert a.contains("-copvr_world_leaves")==(!quest2 && !warp && preset==1);
+                    assert a.contains("-copvr_leaf_cones")==(!quest2 && !warp && preset==1);
+                    assert a.contains("-copvr_tile_post")==(!quest2 && !warp && preset==1);
+                    assert a.contains("-copvr_cloud_pairs")==(!quest2 && !warp && preset==1);
+                    assert a.contains("-copvr_terrain_pairs")==(!quest2 && !warp && preset==1);
+                    assert a.contains("-copvr_queue_resources")==(!quest2 && !warp && preset==1 && hz==72);
+                    assert a.contains("-copvr_terrain_occlusion")==(!quest2 && !warp && preset==1 && hz==72);
                     assert a.contains("-copvr_lang_rus")==ru;
                     assert a.contains("-copvr_lang_eng")!=ru;
                     assert a.contains("-copvr_quest2")==quest2;
                     assert a.contains("-copvr_light_resolve")==(!quest2 && preset==1);
+                    assert !a.contains("-copvr_vrs");
                     assert !a.contains("benchmark") && !a.contains("-copvr_profile");
-                    for (String flag : Arrays.asList("stable_aa","masks","relief","contacts","fullbody",
-                         "dual_frame","ahead","stereo_views","joint_static_tree","gc_prefetch","thread_submit","oled_regions"))
+                    for (String flag : Arrays.asList("stable_aa","fused_aa","masks","relief","contacts","fullbody",
+                         "dual_frame","ahead","stereo_views","joint_static_tree","gc_prefetch","thread_submit","oled_regions",
+                         "warm_gear","gc_compact","preload_avatar","tree_upload","grass_rows","leaf_reuse","gc_remark","pace_stats"))
                         assert a.contains("-copvr_"+flag);
                 }
             }
@@ -76,6 +94,12 @@ class ModeTest {
         assert Files.size(game.resolve(".copvr-backups/"+version+"/configs/copvr_rig.ltx"))==1;
         VrFiles.install(dir,assets,percent->{throw new AssertionError("Reinstalled");});
         assert Arrays.equals(Files.readAllBytes(user),new byte[]{(byte)0xcf,(byte)0xf0,10});
+        // Older Quest 3/3S Quality profiles saved soft water as enabled.
+        Files.writeString(user,"r2_soft_water on\n", StandardOpenOption.APPEND);
+        GameFolder.apply(dir,new QuestProfile(false).cvars(QuestProfile.PRESET_ULTRA));
+        List<String> settings = Files.readAllLines(user,StandardCharsets.ISO_8859_1);
+        assert settings.contains("r2_soft_water off");
+        assert settings.stream().filter(line -> line.startsWith("r2_soft_water ")).count()==1;
         GameFolder.apply(dir,new QuestProfile(false).cvars(1));
         assert Files.readAllBytes(user)[0]==(byte)0xcf;
         assert Files.size(game.resolve("_userdara/savedgames/profile.sav"))==1;

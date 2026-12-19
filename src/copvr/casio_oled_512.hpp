@@ -72,7 +72,10 @@ class Canvas512 {
     }
 
     inline void addGlowPx(int x, int y, uint8_t r, uint8_t g, uint8_t b, float alpha) {
-        if (x < 0 || x >= int(kSize) || y < 0 || y >= int(kSize) || alpha <= 0.002f) return;
+        // Even the largest additive channel is below 255/256 here.
+        // Conversion to uint8_t truncates each channel back to its input.
+        if (alpha < 1.f / 256.f) return;
+        if (x < 0 || x >= int(kSize) || y < 0 || y >= int(kSize)) return;
         const int glY = int(kSize) - 1 - y;
         uint8_t* p = &buf_[(glY * int(kSize) + x) * 4];
         if (p[3] == 0) return;
@@ -86,7 +89,7 @@ public:
     const uint8_t* data() const { return buf_; }
 
     // Fill octagonal OLED glass background with warm amber radial backlight, subtle scanlines & glass sheen
-    void clearGlass(float lit) {
+    void clearGlass(float lit, bool regions = false) {
         // Chamfered octagon in [0..512] matching watch bezel opening (cut ~ 60px)
         const float half = 254.f;
         const float cut = 58.f;
@@ -97,7 +100,25 @@ public:
             const float scan = (y & 3) == 0 ? 0.90f : 1.0f;
             const int glY = int(kSize) - 1 - y;
             uint8_t* row = &buf_[glY * int(kSize) * 4];
+            // The central span is opaque and has neither rim nor sheen.
+            // Both edge distances >= 16 and their sum >= 82 imply
+            // dEdge <= -14.5. Start beyond x*.65 + y*.85 == 165.
+            const int nearY = std::min(y, glY);
+            const int border = std::max(16, 82 - nearY);
+            const int start = regions && nearY >= 16 && lit >= 0.f && lit <= 1.f ?
+                std::max(border, 1 + int((166.f - y * .85f) / .65f)) : -1;
             for (int x = 0; x < int(kSize); ++x) {
+                if (x == start) {
+                    for (; x < int(kSize) - border; ++x) {
+                        const float dx = fabsf(x - 255.5f);
+                        const float r2 = (dx * dx + dy * dy) / (256.f * 256.f);
+                        const float vig = std::max(0.25f, 1.f - r2 * 0.62f);
+                        row[x * 4 + 0] = uint8_t((14.f + 28.f * lit * vig) * scan);
+                        row[x * 4 + 1] = uint8_t((9.f  + 18.f * lit * vig) * scan);
+                        row[x * 4 + 2] = uint8_t((3.f  + 5.f  * lit * vig) * scan);
+                        row[x * 4 + 3] = 255;
+                    }
+                }
                 const float dx = fabsf(x - 255.5f);
                 const float dEdge = std::max(std::max(dx - half, dy - half), (dx + dy - diagLimit) * 0.7071f);
                 if (dEdge > 1.5f) {
@@ -150,7 +171,12 @@ public:
         const float cy = (y0 + y1) * 0.5f;
         const float hx = std::max(0.5f, (x1 - x0) * 0.5f - rad);
         const float hy = std::max(0.5f, (y1 - y0) * 0.5f - rad);
-        const float pad = glow > 0.01f ? 9.f : 2.f;
+        // On an unclamped rounded rectangle, omitted samples are at least
+        // pad away from its edge. Their additive alpha is <= 1/289,
+        // too small to advance any uint8_t channel after truncation.
+        float pad = glow > 0.01f ? 9.f : 2.f;
+        if (glow > 0.01f && glow <= .25f && hx > .5f && hy > .5f)
+            pad = 8.5f - .5f / std::sqrt(glow);
         const int ix0 = std::max(0, int(std::floor(x0 - pad)));
         const int iy0 = std::max(0, int(std::floor(y0 - pad)));
         const int ix1 = std::min(int(kSize) - 1, int(std::ceil(x1 + pad)));
@@ -414,7 +440,7 @@ public:
             }
         };
         const float lit = std::clamp(st.litStep / 10.f, 0.f, 1.f);
-        if(all)clearGlass(lit);
+        if(all)clearGlass(lit, cache != nullptr);
 
         auto amb = [&](float r, float g, float b, uint8_t a = 255) -> Rgba {
             const float gain = 0.62f + 0.38f * lit;

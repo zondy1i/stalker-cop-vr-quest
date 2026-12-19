@@ -1099,23 +1099,8 @@ bool CWeapon::SwitchAmmoType(u32 flags)
     return true;
 }
 
-void CWeapon::SpawnAmmo(u32 boxCurr, LPCSTR ammoSect, u32 ParentID)
+static void spawnAmmoBoxes(u32 boxCurr, LPCSTR ammoSect, u16 parent, u32 node)
 {
-    if (!m_ammoTypes.size())
-        return;
-    if (OnClient())
-        return;
-    m_bAmmoWasSpawned = true;
-
-    int l_type = 0;
-    l_type %= m_ammoTypes.size();
-
-    if (!ammoSect)
-        ammoSect = m_ammoTypes[l_type].c_str();
-
-    ++l_type;
-    l_type %= m_ammoTypes.size();
-
     CSE_Abstract* D = F_entity_Create(ammoSect);
 
     {
@@ -1127,15 +1112,12 @@ void CWeapon::SpawnAmmo(u32 boxCurr, LPCSTR ammoSect, u32 ParentID)
         //.		D->s_gameid					= u8(GameID());
         D->s_RP = 0xff;
         D->ID = 0xffff;
-        if (ParentID == 0xffffffff)
-            D->ID_Parent = (u16)H_Parent()->ID();
-        else
-            D->ID_Parent = (u16)ParentID;
+        D->ID_Parent = parent;
 
         D->ID_Phantom = 0xffff;
         D->s_flags.assign(M_SPAWN_OBJECT_LOCAL);
         D->RespawnTime = 0;
-        l_pA->m_tNodeID = GEnv.isDedicatedServer ? u32(-1) : ai_location().level_vertex_id();
+        l_pA->m_tNodeID = node;
 
         if (boxCurr == 0xffffffff)
             boxCurr = l_pA->m_boxSize;
@@ -1154,6 +1136,35 @@ void CWeapon::SpawnAmmo(u32 boxCurr, LPCSTR ammoSect, u32 ParentID)
         }
     }
     F_entity_Destroy(D);
+}
+
+void CWeapon::SpawnAmmo(u32 boxCurr, LPCSTR ammoSect, u32 ParentID)
+{
+    if (m_ammoTypes.empty() || OnClient()) return;
+    m_bAmmoWasSpawned = true;
+    spawnAmmoBoxes(boxCurr, ammoSect ? ammoSect : m_ammoTypes.front().c_str(),
+        ParentID == 0xffffffff ? H_Parent()->ID() : u16(ParentID),
+        GEnv.isDedicatedServer ? u32(-1) : ai_location().level_vertex_id());
+}
+
+namespace copvr_game {
+// A dropped weapon can change owner while the player still has its magazine.
+// Always give the reserve to the actor, never to the weapon's current parent.
+void creditReserve(CActor& actor, int rounds, pcstr section)
+{
+    if (rounds <= 0 || !section || !*section || actor.unlimited_ammo()) return;
+    for (auto item : actor.inventory().m_all) {
+        auto box = smart_cast<CWeaponAmmo*>(item);
+        if (!box || box->getDestroy() || xr_strcmp(box->cNameSect().c_str(), section) ||
+            box->m_boxCurr >= box->m_boxSize) continue;
+        const int add = _min(rounds, int(box->m_boxSize - box->m_boxCurr));
+        box->m_boxCurr += u16(add);
+        rounds -= add;
+        if (!rounds) break;
+    }
+    actor.inventory().InvalidateState();
+    if (rounds > 0) spawnAmmoBoxes(u32(rounds), section, actor.ID(), actor.ai_location().level_vertex_id());
+}
 }
 
 int CWeapon::GetSuitableAmmoTotal(bool use_item_to_spawn) const

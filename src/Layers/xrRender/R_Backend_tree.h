@@ -6,6 +6,13 @@ class ECORE_API R_tree
 {
 public:
     R_constant* c_m_xform_v;
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    R_constant* stereoLeftView{};
+    struct UploadStats {
+        bool sample{};
+        unsigned candidates{}, batched{}, packets{}, scalarCalls{};
+    } uploads;
+#endif
     R_constant* c_m_xform;
     R_constant* c_consts;
     R_constant* c_wave;

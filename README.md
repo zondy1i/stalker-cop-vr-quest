@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="media/cover.svg" width="100%" alt="S.T.A.L.K.E.R. Call of Pripyat VR · Meta Quest · Alpha 1">
+  <img src="media/cover.svg" width="100%" alt="S.T.A.L.K.E.R. Call of Pripyat VR · Meta Quest · Alpha 2">
 </p>
 
 <p align="center">
-  <a href="https://github.com/zondy1i/stalker-cop-vr-quest/releases/download/v0.1.0-alpha.1/CoPVR-Quest-Alpha1.apk"><strong>Download APK</strong></a>　·　
+  <a href="https://github.com/zondy1i/stalker-cop-vr-quest/releases/download/v0.1.0-alpha.2/CoPVR-Quest-Alpha2.apk"><strong>Download APK</strong></a>　·　
   <a href="https://github.com/zondy1i/stalker-cop-vr-quest/releases"><strong>Releases</strong></a>　·　
   <a href="#installation">Installation</a>　·　
   <a href="https://github.com/zondy1i/stalker-cop-vr-quest/issues/new?template=bug-en.yml"><strong>Report a bug</strong></a>　·　
@@ -24,34 +24,42 @@
 
 **Original Quest VR port by**　[github.com/zondy1i](https://github.com/zondy1i) · [t.me/zondybtw](https://t.me/zondybtw)
 
-Explore the Zone in standalone VR. Check the PDA on your forearm, draw a weapon from your belt and reload it with your own hands. The game runs on your Quest. Once setup is complete, you can unplug the USB cable.
+Explore the Zone in standalone VR. Check the PDA on your forearm, draw a weapon from your belt and reload it with your own hands. The game runs on your Quest. You can download the game directly from Steam or GOG in the launcher.
 
-**Alpha 1** is an early test build. Expect frame drops, freezes, visual glitches and occasional crashes. I’ve tested on **Quest 3S**. Reports from other Quest models are especially helpful.
+**Alpha 2** is an early test build. Expect frame drops, freezes, visual glitches and occasional crashes. I’ve tested on **Quest 3S**. Reports from other Quest models are especially helpful.
 
 > **Found a bug?** Please report it in [GitHub Issues](https://github.com/zondy1i/stalker-cop-vr-quest/issues), even if we’ve already talked about it on Discord. I work on this in my spare time and will fix what I can, when I can. I can’t promise a timeline for individual fixes.
 
+## What’s new in Alpha 2
+
+- Added an on-screen keyboard for naming saves in English and Russian.
+- Fixed a crash when saving from the menu.
+- Fixed **Exit Game**. It now closes the game on Quest.
+- Fixed the death screen. Press **A** to load the last save (**X** in left-handed mode) or **B** to open the menu.
+- Added direct downloads from your **Steam** or **GOG** library on Quest.
+- Optimized rendering to improve frame rates.
+- Fixed water appearing in only one eye on some graphics presets.
+- You can now pick up dropped magazines. Point a free hand at the magazine and squeeze the grip.
+
 ## Known issues
 
-- **Critical** · Manual saves — The virtual keyboard may fail to open when naming a new save, blocking manual saving.
-- **Critical** · Death screen — The game asks for Space. A tester couldn’t return to the menu using Quest controllers.
 - **Medium** · Arm movement — The virtual elbows bend only when the controllers are very close to the body, making the watch and PDA hard to read.
-- **Dropped magazines.** A tester couldn’t pick up a magazine after dropping it on the ground. They couldn’t find a way to crouch or grab it from a distance.
-- **Water rendering.** With certain rendering settings, water is visible only in the left eye.
 
 ## Installation
 
-You’ll need your own PC installation of **S.T.A.L.K.E.R. Call of Pripyat 1.6.02** and the **Quest APK**. The APK includes the VR files. The original game files come from your PC.
+You need the **[Alpha 2 APK](https://github.com/zondy1i/stalker-cop-vr-quest/releases/download/v0.1.0-alpha.2/CoPVR-Quest-Alpha2.apk)** and your own copy of **S.T.A.L.K.E.R. Call of Pripyat 1.6.02** (classic edition). The APK includes the VR files. The original game files are installed separately.
 
-1. **[Download CoPVR-Quest-Alpha1.apk](https://github.com/zondy1i/stalker-cop-vr-quest/releases/download/v0.1.0-alpha.1/CoPVR-Quest-Alpha1.apk)** to your computer. On the [Alpha 1 release page](https://github.com/zondy1i/stalker-cop-vr-quest/releases/tag/v0.1.0-alpha.1), scroll down to **Assets**, expand the list and click **CoPVR-Quest-Alpha1.apk**. The **Source code** archives are for developers only.
-2. **Install the APK on your Quest.** Select the downloaded `CoPVR-Quest-Alpha1.apk` in SideQuest or your preferred APK installer. Leave the file intact.
-3. **Copy the game folder.** Connect the headset to your PC by USB and allow file transfers. Copy the entire installed game folder to the top level of the headset’s internal shared storage or into `Download`. Keep its original name.
-4. **Open the launcher.** In your Quest library, open **Unknown Sources → S.T.A.L.K.E.R. CoP VR**. Select **Allow access**, grant access to all files, then return to the launcher.
-5. **Press Play in VR.** If the game wasn’t detected, select **Choose folder** and pick the folder that contains `fsgame.ltx`, `resources` and `levels`. The launcher installs the VR files automatically on first launch.
+1. **Install the APK** on Quest with SideQuest or another APK installer. If you’re updating from Alpha 1, install over the existing app and keep your game folder.
+2. Open **Unknown Sources → S.T.A.L.K.E.R. CoP VR** in your Quest library. Select **Allow access**, grant file access and return to the launcher.
+3. **Choose where to get the game files.** If the launcher already shows your game folder, skip to step 4.
+
+   - **Directly on Quest** — Under **Install from library**, choose **Steam** or **GOG**. Select **Install or verify game**, sign in to the account that owns the classic edition and choose a voice language. Keep the launcher open until it selects the downloaded game folder.
+   - **From a PC** — Connect Quest by USB and allow file transfers. Copy the complete game folder to the top level of internal storage or into `Download`. If needed, use **Choose folder** to select the folder containing `fsgame.ltx`, `resources` and `levels`.
+
+4. Select **Play in VR**. The launcher installs the VR files automatically.
 
 <details>
-<summary><strong>See the launcher and a gameplay screenshot</strong></summary>
-
-![English launcher with graphics presets, turning, refresh rate and ASW](media/launcher-en.png)
+<summary><strong>See a gameplay screenshot</strong></summary>
 
 <p align="center">
   <img src="media/quest-gameplay.jpg" width="540" alt="First-person view of the road through the Zone with the wristwatch and PDA visible">
@@ -66,14 +74,14 @@ You’ll need your own PC installation of **S.T.A.L.K.E.R. Call of Pripyat 1.6.0
 | **Launcher** | Start with **Balanced**, **72 Hz** and **ASW on**. Switch to **Performance** if the game struggles in open areas. |
 | **Turning** | Choose **Snap 30°** or **Smooth**. Try snap turning first if smooth rotation feels uncomfortable. |
 | **In the game → Options → Game** | Try left-handed controls, mirror your pouches or weapons, and choose whether items return to their slots automatically. |
-| **Language** | Choose **System**, **Русский** or **English**. In-game text follows your choice when available. Voice acting depends on the voice packs in your game folder. |
+| **Language** | Use **Text & voices** to choose game text and an installed voice language separately. To download another language, select your store and choose **Add a voice pack only**. |
 
 ## Testing and bug reports
 
 Please [search existing issues](https://github.com/zondy1i/stalker-cop-vr-quest/issues?q=is%3Aissue) before [opening a report](https://github.com/zondy1i/stalker-cop-vr-quest/issues/new?template=bug-en.yml). If someone already reported the same problem, add your findings there. Use one issue per bug. English and Russian are both welcome.
 
 - Tell me **where you were**, what you did just before the bug, what happened and how often you can reproduce it.
-- Tell us **where you got the PC game files** (Steam, GOG, retail disc or another source). Include the game version if known, e.g. **GOG, 1.6.02**.
+- Tell us how you installed the game (Steam or GOG on Quest, or a copy from a PC) and the game version if known.
 - Include your **Quest model, build, graphics preset, refresh rate and ASW setting**. For performance problems, mention the area and any FPS readings you have.
 - Attach a **screenshot or short video** if possible. Some ASW artifacts only show up inside the headset. A description of what you saw and how you moved is useful too.
 

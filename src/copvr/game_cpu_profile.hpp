@@ -15,7 +15,7 @@ class GameCpuSpan {
     double start_=0.0;
 public:
     GameCpuSpan(const char* stage,uint64_t frame,bool detailed=false):stage_(stage),frame_(frame) {
-        if(detailed&&!profileDetailedFrame(frame))return;
+        if(!profileMayRecord()||(detailed&&!profileDetailedFrame(frame)))return;
         const char* directory=std::getenv("COPVR_PROFILE_DIR");
         if(!directory||!directory[0])return;
         auto& stream=cpuSubsystemTrace();
@@ -33,13 +33,13 @@ public:
 // Detailed callback timing is sampled with the existing diagnostic frame mask.
 class GameCpuObjectSpan {
     ProfileTrace* trace_=nullptr;
-    char stage_[256]{};
+    char stage_[256]; // Filled and terminated before arming trace_.
     uint64_t frame_{};
     double start_=0.;
 public:
     template<class Object>
     GameCpuObjectSpan(const char* prefix,const Object& object,uint64_t frame,bool detailed=true):frame_(frame) {
-        if(detailed&&!profileDetailedFrame(frame))return;
+        if(!profileMayRecord()||(detailed&&!profileDetailedFrame(frame)))return;
         const char* directory=std::getenv("COPVR_PROFILE_DIR");
         if(!directory||!directory[0])return;
         auto& stream=cpuSubsystemTrace();

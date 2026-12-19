@@ -15,7 +15,7 @@
 #error Add your platform here
 #endif
 
-extern Fvector c_spatial_offset[8];
+#include "SpatialBits.hpp"
 
 namespace Spatial
 {
@@ -25,11 +25,6 @@ struct alignas(16) vec_t : public Fvector3
 };
 // static vec_t	vec_c	( float _x, float _y, float _z)	{ vec_t v; v.x=_x;v.y=_y;v.z=_z;v.pad=0; return v; }
 
-struct alignas(16) aabb_t
-{
-    vec_t min;
-    vec_t max;
-};
 struct alignas(16) ray_t
 {
     vec_t pos;
@@ -155,14 +150,18 @@ static constexpr auto flt_plus_inf = std::numeric_limits<float>::infinity();
 alignas(16) static constexpr float ps_cst_plus_inf[4] = { flt_plus_inf, flt_plus_inf, flt_plus_inf, flt_plus_inf },
                                    ps_cst_minus_inf[4] = { -flt_plus_inf, -flt_plus_inf, -flt_plus_inf, -flt_plus_inf };
 
-ICF bool isect_sse(const aabb_t& box, const ray_t& ray, float& dist)
+ICF bool isect_sse(const Fbox& bounds, const ray_t& ray, float& dist)
 {
     // you may already have those values hanging around somewhere
     const __m128 plus_inf = loadps(ps_cst_plus_inf), minus_inf = loadps(ps_cst_minus_inf);
 
-    // use whatever's appropriate to load.
-    const __m128 box_min = loadps(&box.min), box_max = loadps(&box.max), pos = loadps(&ray.pos),
-                 inv_dir = loadps(&ray.inv_dir);
+    // Two overlapping loads stay inside the six floats of the packed
+    // bounds. Only xyz are reduced, lane 3 is ignored.
+    static_assert(sizeof(Fbox) == 6 * sizeof(float));
+    const __m128 box_min = _mm_loadu_ps(&bounds.vMin.x);
+    const __m128 tail = _mm_loadu_ps(&bounds.vMin.z);
+    const __m128 box_max = _mm_shuffle_ps(tail, tail, _MM_SHUFFLE(0, 3, 2, 1));
+    const __m128 pos = loadps(&ray.pos), inv_dir = loadps(&ray.inv_dir);
 
     // use a div if inverted directions aren't available
     const __m128 l1 = mulps(subps(box_min, pos), inv_dir);
@@ -228,6 +227,7 @@ public:
         ray.pos.set(_start);
         ray.inv_dir.set(1.f, 1.f, 1.f).div(_dir);
         ray.fwd_dir.set(_dir);
+        ray.pos.pad = ray.inv_dir.pad = ray.fwd_dir.pad = 0;
         if constexpr (!b_use_sse)
         {
             // for FPU - zero out inf
@@ -251,43 +251,14 @@ public:
         range2 = _range * _range;
         space = _space;
     }
-    // fpu
-    ICF bool _box_fpu(const Fvector& n_C, const float n_R, Fvector& coord)
-    {
-        // box
-        float n_vR = 2 * n_R;
-        Fbox BB;
-        BB.set(n_C.x - n_vR, n_C.y - n_vR, n_C.z - n_vR, n_C.x + n_vR, n_C.y + n_vR, n_C.z + n_vR);
-        return isect_fpu(BB.vMin, BB.vMax, ray, coord);
-    }
-    // sse
-    ICF bool _box_sse(const Fvector& n_C, const float n_R, float& dist)
-    {
-        aabb_t box;
-        /*
-            float		n_vR	=		2*n_R;
-            box.min.set	(n_C.x-n_vR, n_C.y-n_vR, n_C.z-n_vR);	box.min.pad = 0;
-            box.max.set	(n_C.x+n_vR, n_C.y+n_vR, n_C.z+n_vR);	box.max.pad = 0;
-        */
-        __m128 NR = _mm_load_ss((float*)&n_R);
-        __m128 NC = _mm_unpacklo_ps(_mm_load_ss((float*)&n_C.x), _mm_load_ss((float*)&n_C.y));
-        NR = _mm_add_ss(NR, NR);
-        NC = _mm_movelh_ps(NC, _mm_load_ss((float*)&n_C.z));
-        NR = _mm_shuffle_ps(NR, NR, _MM_SHUFFLE(1, 0, 0, 0));
-
-        _mm_store_ps((float*)&box.min, _mm_sub_ps(NC, NR));
-        _mm_store_ps((float*)&box.max, _mm_add_ps(NC, NR));
-
-        return isect_sse(box, ray, dist);
-    }
-    void walk(ISpatial_NODE* N, Fvector& n_C, float n_R)
+    void walk(ISpatial_NODE* N)
     {
         // Actual ray/aabb test
         if constexpr (b_use_sse)
         {
             // use SSE
             float d;
-            if (!_box_sse(n_C, n_R, d))
+            if (!isect_sse(N->bounds, ray, d))
                 return;
             if (d > range)
                 return;
@@ -296,7 +267,7 @@ public:
         {
             // use FPU
             Fvector P;
-            if (!_box_fpu(n_C, n_R, P))
+            if (!isect_fpu(N->bounds.vMin, N->bounds.vMax, ray, P))
                 return;
             if (P.distance_to_sqr(ray.pos) > range2)
                 return;
@@ -305,10 +276,9 @@ public:
         // test items
         for (auto& it : N->items)
         {
-            ISpatial* S = it;
-            if (mask != (S->GetSpatialData().type & mask))
+            if (mask != (it.data->type & mask))
                 continue;
-            Fsphere& sS = S->GetSpatialData().sphere;
+            Fsphere& sS = it.data->sphere;
             int quantity;
             float afT[2];
             Fsphere::ERP_Result result = sS.intersect(ray.pos, ray.fwd_dir, range, quantity, afT);
@@ -324,21 +294,16 @@ public:
                     }
                     range2 = range * range;
                 }
-                space->q_result->push_back(S);
+                space->q_result->push_back(it.object);
                 if constexpr (b_first)
                     return;
             }
         }
 
         // recurse
-        float c_R = n_R / 2;
-        for (u32 octant = 0; octant < 8; octant++)
+        for (u32 live = N->childMask; live; live &= live - 1)
         {
-            if (0 == N->children[octant])
-                continue;
-            Fvector c_C;
-            c_C.mad(n_C, c_spatial_offset[octant], c_R);
-            walk(N->children[octant], c_C, c_R);
+            walk(N->children[firstBit(live)]);
             if constexpr (b_first)
             {
                 if (!space->q_result->empty())
@@ -366,12 +331,12 @@ void ISpatial_DB::q_ray(
             if (_o & O_ONLYNEAREST)
             {
                 ray_walker<true, true, true> W(this, _mask_and, _start, _dir, _range);
-                W.walk(m_root, m_center, m_bounds);
+                W.walk(m_root);
             }
             else
             {
                 ray_walker<true, true, false> W(this, _mask_and, _start, _dir, _range);
-                W.walk(m_root, m_center, m_bounds);
+                W.walk(m_root);
             }
         }
         else
@@ -379,12 +344,12 @@ void ISpatial_DB::q_ray(
             if (_o & O_ONLYNEAREST)
             {
                 ray_walker<true, false, true> W(this, _mask_and, _start, _dir, _range);
-                W.walk(m_root, m_center, m_bounds);
+                W.walk(m_root);
             }
             else
             {
                 ray_walker<true, false, false> W(this, _mask_and, _start, _dir, _range);
-                W.walk(m_root, m_center, m_bounds);
+                W.walk(m_root);
             }
         }
     }
@@ -395,12 +360,12 @@ void ISpatial_DB::q_ray(
             if (_o & O_ONLYNEAREST)
             {
                 ray_walker<false, true, true> W(this, _mask_and, _start, _dir, _range);
-                W.walk(m_root, m_center, m_bounds);
+                W.walk(m_root);
             }
             else
             {
                 ray_walker<false, true, false> W(this, _mask_and, _start, _dir, _range);
-                W.walk(m_root, m_center, m_bounds);
+                W.walk(m_root);
             }
         }
         else
@@ -408,12 +373,12 @@ void ISpatial_DB::q_ray(
             if (_o & O_ONLYNEAREST)
             {
                 ray_walker<false, false, true> W(this, _mask_and, _start, _dir, _range);
-                W.walk(m_root, m_center, m_bounds);
+                W.walk(m_root);
             }
             else
             {
                 ray_walker<false, false, false> W(this, _mask_and, _start, _dir, _range);
-                W.walk(m_root, m_center, m_bounds);
+                W.walk(m_root);
             }
         }
     }

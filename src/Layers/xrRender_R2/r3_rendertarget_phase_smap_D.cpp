@@ -1,4 +1,7 @@
 #include "stdafx.h"
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+#include "copvr/r8.hpp"
+#endif
 
 namespace xray::render::RENDER_NAMESPACE
 {
@@ -20,7 +23,17 @@ void CRenderTarget::phase_smap_direct(CBackend& cmd_list, light *L, u32 sub_phas
             nullptr,
             rt_smap_depth
         );
-        cmd_list.ClearZB(rt_smap_depth, 1.0f);
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+        // D24X8 uses packed GL_DEPTH24_STENCIL8. Each new sun map is a
+        // depth-only target. Avoid loading the old stencil into tile memory.
+        if (copvr::r8::enabled(Device.dwFrame) && RImplementation.o.HW_smap &&
+            !RImplementation.o.Tshadows && !RImplementation.o.support_rt_arrays &&
+            rt_smap_depth->fmt == D3DFMT_D24X8 && rt_smap_depth->sampleCount == 1 &&
+            rt_smap_depth->pRT && rt_smap_depth->pRT == cmd_list.get_ZB())
+            cmd_list.ClearZB(rt_smap_depth, 1.0f, 0);
+        else
+#endif
+            cmd_list.ClearZB(rt_smap_depth, 1.0f);
     }
 
     // Stencil	- disable

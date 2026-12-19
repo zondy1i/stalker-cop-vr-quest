@@ -95,11 +95,18 @@ void CScriptBinderObjectWrapper::net_Relcase(CScriptGameObject* object)
 {
     static const bool elideNoop = !strstr(Core.Params, "-copvr_no_relcase_noop_elision");
     if (copvr::relcaseDispatch.active) ++copvr::relcaseDispatch.checked;
+#if defined(XR_PLATFORM_ANDROID)
+    auto* sample = copvr::releaseTail;
+    const double begun = sample ? sample->begin(copvr::profileClockMs) : 0.;
+#endif
     bool called = true;
     if (elideNoop)
         called = copvr::callLuaWithNoopDefault(*this, "net_Relcase", object);
     else
         luabind::call_member<void>(this, "net_Relcase", object);
+#if defined(XR_PLATFORM_ANDROID)
+    if (begun) sample->finish(copvr::profileClockMs()-begun, called);
+#endif
     if (copvr::relcaseDispatch.active)
     {
         if (called) ++copvr::relcaseDispatch.called;

@@ -55,6 +55,8 @@ android {
     }
 
     packaging {
+        resources.excludes += ['META-INF/INDEX.LIST', 'META-INF/versions/**', 'META-INF/*.kotlin_module']
+        resources.merges += ['META-INF/LICENSE*', 'META-INF/NOTICE*', 'META-INF/DEPENDENCIES']
         jniLibs {
             useLegacyPackaging = true
         }
@@ -72,5 +74,11 @@ tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders"
 }
 
 dependencies {
-    // Pure platform UI without heavyweight external dependencies
+    implementation 'in.dragonbra:javasteam:1.8.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2'
+    implementation 'com.google.protobuf:protobuf-java:4.31.1'
+    implementation 'org.tukaani:xz:1.10'
+    implementation 'com.github.luben:zstd-jni:1.5.7-4@aar'
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.82'
+    implementation 'com.google.zxing:core:3.5.3'
 }

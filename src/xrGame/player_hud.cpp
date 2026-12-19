@@ -777,6 +777,7 @@ u32 player_hud::motion_length(const MotionID& M, const CMotionDef*& md, float sp
 #include <SDL_video.h>
 #include <SDL_timer.h>
 #include "copvr/avatar_preload.hpp"
+#include "copvr/hud_materials.hpp"
 namespace {
 void preloadAvatarDuringLoading()
 {
@@ -792,12 +793,15 @@ void preloadAvatarDuringLoading()
         return;
     auto* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
     const bool ready = actor && actor->g_Alive() && actor->cNameVisual().size();
-    const auto asset = window.next(Device.dwPrecacheFrame, Device.dwFrame, ready);
+    static const bool warmHud = strstr(Core.Params, "-copvr_warm_hud") != nullptr;
+    const auto asset = window.next(Device.dwPrecacheFrame, Device.dwFrame, ready,
+        warmHud && GEnv.RenderFactory && GEnv.UIRender);
     if (asset == copvr::AvatarAsset::none)
         return;
 
     using namespace copvr_game;
     const auto start = SDL_GetPerformanceCounter();
+    using Hud = copvr::HudMaterials<ui_shader>;
     switch (asset)
     {
     case copvr::AvatarAsset::body:
@@ -817,6 +821,12 @@ void preloadAvatarDuringLoading()
     case copvr::AvatarAsset::belt:
         vrRigPouchVisuals().ensureLoaded();
         break;
+    // One link per loading frame, before the GL worker owns the context.
+    // No UI draw, XR layer acquisition, canvas update or fake tracking pose.
+    case copvr::AvatarAsset::oled: Hud::oled(); break;
+    case copvr::AvatarAsset::zones: Hud::zones(); break;
+    case copvr::AvatarAsset::watch: Hud::watch(); break;
+    case copvr::AvatarAsset::glass: Hud::glass(); break;
     default: return;
     }
     Msg("* CoPVR avatar preload: frame=%u precache=%u asset=%u ms=%.3f", Device.dwFrame,

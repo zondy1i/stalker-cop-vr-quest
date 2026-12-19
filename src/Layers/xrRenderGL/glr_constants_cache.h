@@ -1,5 +1,8 @@
 #pragma once
 #include <cstdint>
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+#include "copvr/tree_upload.hpp"
+#endif
 
 namespace xray::render::RENDER_NAMESPACE
 {
@@ -146,6 +149,28 @@ private:
 #ifdef XR_RENDER_GLES
         if (!g_uniformShadow.Update(L.program, L.location, &A, sizeof(A)))
             return;
+#endif
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+        // X-Ray rows already have GL column order. Pack only the used
+        // components instead of transposing here and again in the driver.
+        if (!GLAD_GL_ARB_separate_shader_objects)
+        {
+            float packed[12];
+            switch (L.cls)
+            {
+            case RC_2x4:
+                copvr::treeupload::columns<2>(packed,A.m);
+                CHK_GL(glUniformMatrix4x2fv(L.location,1,GL_FALSE,packed));
+                return;
+            case RC_3x4:
+                copvr::treeupload::columns<3>(packed,A.m);
+                CHK_GL(glUniformMatrix4x3fv(L.location,1,GL_FALSE,packed));
+                return;
+            case RC_4x4:
+                CHK_GL(glUniformMatrix4fv(L.location,1,GL_FALSE,&A.m[0][0]));
+                return;
+            }
+        }
 #endif
         Fvector4 it[4];
         switch (L.cls)

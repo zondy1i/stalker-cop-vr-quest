@@ -1,0 +1,90 @@
+<w>
+    <panel x="76" y="144" width="872" height="480" stretch="1">
+        <texture>copvr_kb_panel</texture>
+    </panel>
+    <display x="44" y="41" width="784" height="53" stretch="1">
+        <texture>copvr_kb_display</texture>
+        <text font="letterica25" align="c" vert_align="c" r="255" g="207" b="119"/>
+    </display>
+    <key x="0" y="0" width="60" height="58" stretch="1">
+        <text font="letterica25" align="c" vert_align="c"/>
+        <text_color>
+            <e r="255" g="250" b="232"/>
+            <h r="255" g="255" b="235"/>
+            <t r="31" g="20" b="9"/>
+        </text_color>
+        <texture>copvr_kb_key</texture>
+    </key>
+    <digit x="0" y="0" width="60" height="58" stretch="1">
+        <text font="letterica25" align="c" vert_align="c"/>
+        <text_color>
+            <e r="255" g="250" b="232"/>
+            <h r="255" g="255" b="235"/>
+            <t r="31" g="20" b="9"/>
+        </text_color>
+        <texture>copvr_kb_digit</texture>
+    </digit>
+    <vr_lang x="0" y="0" width="84" height="60" stretch="1">
+        <text font="letterica25" align="c" vert_align="c"/>
+        <text_color>
+            <e r="255" g="250" b="232"/>
+            <h r="255" g="255" b="235"/>
+            <t r="31" g="20" b="9"/>
+        </text_color>
+        <texture>copvr_kb_language</texture>
+    </vr_lang>
+    <vr_space x="0" y="0" width="154" height="60" stretch="1">
+        <text font="letterica25" align="c" vert_align="c"/>
+        <text_color>
+            <e r="255" g="250" b="232"/>
+            <h r="255" g="255" b="235"/>
+            <t r="31" g="20" b="9"/>
+        </text_color>
+        <texture>copvr_kb_space</texture>
+    </vr_space>
+    <vr_erase x="0" y="0" width="95" height="60" stretch="1">
+        <text font="letterica25" align="c" vert_align="c"/>
+        <text_color>
+            <e r="255" g="250" b="232"/>
+            <h r="255" g="255" b="235"/>
+            <t r="31" g="20" b="9"/>
+        </text_color>
+        <texture>copvr_kb_erase</texture>
+    </vr_erase>
+    <vr_clear x="0" y="0" width="136" height="60" stretch="1">
+        <text font="letterica25" align="c" vert_align="c"/>
+        <text_color>
+            <e r="255" g="250" b="232"/>
+            <h r="255" g="255" b="235"/>
+            <t r="31" g="20" b="9"/>
+        </text_color>
+        <texture>copvr_kb_clear</texture>
+    </vr_clear>
+    <vr_cancel x="0" y="0" width="137" height="60" stretch="1">
+        <text font="letterica25" align="c" vert_align="c"/>
+        <text_color>
+            <e r="255" g="250" b="232"/>
+            <h r="255" g="255" b="235"/>
+            <t r="31" g="20" b="9"/>
+        </text_color>
+        <texture>copvr_kb_cancel</texture>
+    </vr_cancel>
+    <vr_done x="0" y="0" width="150" height="60" stretch="1">
+        <text font="letterica25" align="c" vert_align="c"/>
+        <text_color>
+            <e r="255" g="250" b="232"/>
+            <h r="255" g="255" b="235"/>
+            <t r="31" g="20" b="9"/>
+        </text_color>
+        <texture>copvr_kb_done</texture>
+    </vr_done>
+    <field x="0" y="0" width="320" height="38" stretch="1">
+        <text font="letterica18" align="c" vert_align="c"/>
+        <text_color>
+            <e r="255" g="220" b="154"/>
+            <h r="255" g="255" b="235"/>
+            <t r="255" g="245" b="211"/>
+        </text_color>
+        <texture>copvr_kb_field</texture>
+    </field>
+</w>

@@ -10,6 +10,7 @@
 #include "copvr/spawn_profile.hpp"
 #ifdef XR_RENDER_GLES
 #include "copvr/multiview_shader.hpp"
+#include "copvr/opaque_light.hpp"
 #endif
 
 namespace xray::render::RENDER_NAMESPACE
@@ -125,6 +126,14 @@ bool CResourceManager::_LinkPP(SPass& pass)
           pp.pp = GLLinkMonolithicProgram(pp.cName.c_str(), pass.ps->sh, pass.vs->sh, pass.gs->sh);
           linkProfile.outcome(pp.pp ? "linked" : "failed"); }
 #ifdef XR_RENDER_GLES
+        // The monolithic path releases its stage references after link.
+        // Retain the identity of this verified mask only for the life of pp.
+        if (pp.pp && pass.ps && pass.ps->sh && pass.ps->sh==copvr::opaque::maskShader.load() &&
+            std::strstr(pp.cName.c_str(),"|accum_sun_mask_nomsaa|"))
+        {
+            copvr::opaque::maskProgram.store(pp.pp);
+            copvr::opaque::maskShader.store(0);
+        }
         if (pp.pp)
         {
             g_uniformShadow.Forget(pp.pp);
@@ -153,6 +162,11 @@ bool CResourceManager::_LinkPP(SPass& pass)
 void CResourceManager::_DeletePP(const SPP* pp)
 {
 #ifdef XR_RENDER_GLES
+    if (pp->pp)
+    {
+        unsigned value=pp->pp;
+        copvr::opaque::maskProgram.compare_exchange_strong(value,0u);
+    }
     copvr::multiview::forgetProgram(pp->pp);
 #endif
     if (0 == (pp->dwFlags & xr_resource_flagged::RF_REGISTERED))

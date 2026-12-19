@@ -2,6 +2,13 @@
 
 #include "Layers/xrRender/ResourceManager.h"
 #include "Layers/xrRender/FBasicVisual.h"
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+#include "Layers/xrRender/FTreeVisual.h"
+#include "Layers/xrRender/FVisual.h"
+#include "Layers/xrRender/BufferUtils.h"
+#include "copvr/terrain_occlusion_level.hpp"
+#include "copvr/terrain_stream_gl.hpp"
+#endif
 #include "xrCore/FMesh.hpp"
 #include "Common/LevelStructure.hpp"
 #include "xrEngine/IGame_Persistent.h"
@@ -25,6 +32,16 @@ void CRender::level_Load(IReader* fs)
     g_pGamePersistent->LoadBegin();
     Resources->DeferredLoad(TRUE);
     IReader* chunk;
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    auto& terrain = copvr::terrainocclusion::level;
+    auto& terrainStream = copvr::terrainstream::stream;
+    terrainStream.reset();
+    terrain.clear();
+    const bool terrainRequested = !GEnv.isDedicatedServer &&
+        copvr::terrainocclusion::option(Core.Params, "-copvr_terrain_occlusion") &&
+        copvr::terrainocclusion::option(Core.Params, "-copvr_leaf_cones");
+    std::vector<unsigned char> terrainShaders;
+#endif
 
     // Shaders
     g_pGamePersistent->LoadTitle("st_loading_shaders");
@@ -34,6 +51,9 @@ void CRender::level_Load(IReader* fs)
         R_ASSERT2(chunk, "Level doesn't builded correctly.");
         u32 count = chunk->r_u32();
         Shaders.resize(count);
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+        if (terrainRequested) terrainShaders.resize(count);
+#endif
         for (u32 i = 0; i < count; i++) // skip first shader as "reserved" one
         {
             string512 n_sh, n_tlist;
@@ -46,6 +66,10 @@ void CRender::level_Load(IReader* fs)
             *delim = 0;
             xr_strcpy(n_tlist, delim + 1);
             Shaders[i] = Resources->Create(n_sh, n_tlist);
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+            if (terrainRequested && !std::strncmp(n_sh, "levels\\", 7))
+                terrainShaders[i] = 1;
+#endif
         }
         chunk->close();
     }
@@ -56,6 +80,37 @@ void CRender::level_Load(IReader* fs)
 
     if (!GEnv.isDedicatedServer)
     {
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+        // Register only candidate ranges before LoadBuffers releases the host
+        // data. The actual program, visual, geometry and SWI are checked later.
+        if (terrainRequested && FTreeVisual::retainLeafIndices())
+        {
+            if (auto* nodes = fs->open_chunk(fsL_VISUALS))
+            {
+                for (u32 id = 0; ; ++id)
+                {
+                    auto* node = nodes->open_chunk(id);
+                    if (!node) break;
+                    ogf_header h{};
+                    u32 meta[6]{};
+                    if (node->r_chunk_safe(OGF_HEADER, &h, sizeof h) && h.format_version == xrOGF_FormatVersion &&
+                        (h.type == MT_NORMAL || h.type == MT_PROGRESSIVE) &&
+                        h.shader_id < terrainShaders.size() && terrainShaders[h.shader_id] &&
+                        node->find_chunk(OGF_GCONTAINER) == sizeof meta)
+                    {
+                        node->r(meta, sizeof meta);
+                        terrain.add(id, meta);
+                    }
+                    node->close();
+                }
+                nodes->close();
+            }
+        }
+#endif
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+        if (terrainRequested && copvr::r8::mode() != copvr::r8::Mode::off)
+            terrainStream.staging.begin(terrain);
+#endif
         // VB,IB,SWI
         g_pGamePersistent->LoadTitle("st_loading_geometry");
         {
@@ -79,6 +134,49 @@ void CRender::level_Load(IReader* fs)
         chunk = fs->open_chunk(fsL_VISUALS);
         LoadVisuals(chunk);
         chunk->close();
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+        for (size_t n = 0; n < terrain.ranges.size(); ++n)
+        {
+            const auto& row = terrain.ranges[n];
+            if (row.visual >= Visuals.size() || row.vb >= nVB.size() || row.ib >= nIB.size()) continue;
+            auto* visual = Visuals[row.visual];
+            if (!visual || (visual->Type != MT_NORMAL && visual->Type != MT_PROGRESSIVE)) continue;
+            auto* mesh = static_cast<Fvisual*>(visual);
+            if (mesh->p_rm_Vertices != &nVB[row.vb] || mesh->p_rm_Indices != &nIB[row.ib] ||
+                mesh->vBase != row.base || mesh->vCount != row.vertices ||
+                mesh->iBase != row.first || mesh->dwPrimitives * 3u != row.count || !mesh->rm_geom) continue;
+            const auto* g = mesh->rm_geom._get();
+            u32 size{}, format{}, normalized{}, offset{};
+            if (!g->dcl || !g->vb || !g->ib || g->vb_stride != 32 || IsStreamVertexBuffer(g->vb) ||
+                !GetPacketVertexAttribute(g->dcl._get(), 3, size, format, normalized, offset) ||
+                size != 3 || format != GL_FLOAT || normalized || offset) continue;
+            terrain.bind(n, visual, g);
+            if (row.geometry)
+                terrainStream.bind(n, GetDeclLength(g->dcl->dcl_code.data()),
+                    [g](u32 loc, u32& num, u32& type, u32& norm, u32& at)
+                {
+                    return GetPacketVertexAttribute(g->dcl._get(), loc, num, type, norm, at);
+                });
+        }
+        terrain.finish();
+        terrainStream.finish();
+        if (terrainStream.available())
+            Msg("* CoPVR terrain stream: vertices=%u bytes=%u", terrainStream.staging.size / copvr::terrainstream::stride,
+                terrainStream.staging.size);
+        if (terrainRequested)
+            Msg("* CoPVR terrain occlusion: resources=%zu bytes=%u", terrain.bindings.size(), terrain.reserved);
+        if (FTreeVisual::cacheWorldLeaves())
+        {
+            FTreeVisual::prepareWorldLeaves(Visuals);
+            // Only keep the extra CPU copy for the duration of level load.
+            for (size_t i=0;i<nVB.size();++i)
+                if (FTreeVisual::retainTreeVertices(nDC[i].begin()))
+                    nVB[i].DiscardHostBuffer();
+            if (FTreeVisual::retainLeafIndices())
+                for (std::size_t i=0;i<nIB.size() && i<2;++i)
+                    nIB[i].DiscardHostBuffer();
+        }
+#endif
 
         // Details
         g_pGamePersistent->LoadTitle("st_loading_details");
@@ -241,9 +339,21 @@ void CRender::LoadBuffers(CStreamReader* base_fs, bool alternative)
             // Create and fill
             //  TODO: DX11: Check fragmentation.
             //  Check if buffer is less then 2048 kb
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+            vbuffers[i].Create(vCount * vSize, !alternative && FTreeVisual::retainTreeVertices(dcl));
+#else
             vbuffers[i].Create(vCount * vSize);
+#endif
             u8* pData = static_cast<u8*>(vbuffers[i].Map());
             fs->r(pData, vCount * vSize);
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+            if (!alternative)
+            {
+                auto& terrain = copvr::terrainocclusion::level;
+                terrain.copyVertices(i, pData, vCount, vSize);
+                copvr::terrainstream::stream.staging.copy(terrain, i, pData, vCount, vSize);
+            }
+#endif
             vbuffers[i].Unmap(true); // upload vertex data
 
             //			fs->advance			(vCount*vSize);
@@ -272,12 +382,22 @@ void CRender::LoadBuffers(CStreamReader* base_fs, bool alternative)
             #ifdef XR_RENDER_GLES
             const bool packetReadback = !alternative && (std::strstr(Core.Params, "-copvr_material_packets") ||
                 std::strstr(Core.Params, "-copvr_render_suite") || std::strstr(Core.Params, "-copvr_solid_depth") || std::strstr(Core.Params, "-copvr_packed_tree"));
-            ibuffers[i].Create(iCount * 2, packetReadback);
+            bool retain=packetReadback;
+            #if defined(XR_PLATFORM_ANDROID)
+            // Bound temporary CPU copies to the first two <=2 MiB pages.
+            // Other ranges can still use the ordinary world-leaf path.
+            if (!alternative && i<2 && iCount<=1024u*1024u && FTreeVisual::retainLeafIndices())
+                retain=true;
+            #endif
+            ibuffers[i].Create(iCount * 2, retain);
 #else
             ibuffers[i].Create(iCount * 2);
 #endif
             u8* pData = static_cast<u8*>(ibuffers[i].Map());
             fs->r(pData, iCount * 2);
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+            if (!alternative) copvr::terrainocclusion::level.copyIndices(i, pData, iCount);
+#endif
             ibuffers[i].Unmap(true); // upload index data
 
             //			fs().advance		(iCount*2);

@@ -135,7 +135,9 @@ void addVrPreferences(CScriptXmlInit& xml, CUIScrollView* list)
         {"copvr_mirror_weapons", "VR - Mirror weapons", "Familiar layout for either hand",
             u"VR - Отразить оружие", u"Привычный вид в любой руке"},
         {"copvr_auto_return", "VR - Auto-return items", "Weapons and quick slots F1-F4",
-            u"VR - Автовозврат предметов", u"Для оружия и слотов F1-F4"}
+            u"VR - Автовозврат предметов", u"Для оружия и слотов F1-F4"},
+        {"copvr_magazine_reach", "VR - Reach dropped magazines", "Point and grip within 1.5 m",
+            u"VR - Подбор магазинов", u"Навести и сжать Grip до 1,5 м"}
     };
     const bool russian = StringTable().GetCurrentLanguage() == "rus";
     for (const auto& option : rows)

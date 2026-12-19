@@ -11,15 +11,16 @@ struct Hand {
 
 int main() {
     using namespace copvr;
-    assert(dominantHand()==1 && autoReturnEnabled());
+    assert(dominantHand()==1 && autoReturnEnabled() && preference(MagazineReach));
     assert(!mirrorEquipmentEnabled() && !mirrorWeaponsEnabled());
-    for(unsigned flags=0;flags<16;++flags) {
+    for(unsigned flags=0;flags<32;++flags) {
         preferenceBits=flags;
         const int mainSide=(flags & LeftHanded)?0:1, other=1-mainSide;
         assert(dominantHand()==mainSide && offHand()==other);
         assert(mirrorEquipmentEnabled()==bool(flags & MirrorEquipment));
         assert(mirrorWeaponsEnabled()==bool(flags & MirrorWeapons));
         assert(autoReturnEnabled()==bool(flags & AutoReturn));
+        assert(preference(MagazineReach)==bool(flags & MagazineReach));
 
         Hand hands[2]{};
         auto& move=hands[other];

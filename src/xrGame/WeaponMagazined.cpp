@@ -1723,6 +1723,15 @@ bool CWeaponMagazined::VRInsertMagazine()
 bool CWeaponMagazined::VRInsertDetachedMagazine(int rounds, u8 ammoType, const shared_str& ammoSect)
 {
     if(!VRPhysicalMagazine()||m_vrMagazine.present||IsPending()) return false;
+    // A compatible mesh alone does not guarantee capacity or calibre.
+    if(rounds<0 || rounds>iMagazineSize) return false;
+    if(rounds>0) {
+        if(!ammoSect.size()) return false;
+        bool compatible=false;
+        for(const auto& section:m_ammoTypes)
+            if(section==ammoSect) { compatible=true;break; }
+        if(!compatible) return false;
+    }
     CWeapon::FireEnd(); m_bFireSingleShot=false;
     const bool jammed = IsMisfire();
     const bool hadChambered = !m_vrMagazine.needsChamber && !m_magazine.empty();

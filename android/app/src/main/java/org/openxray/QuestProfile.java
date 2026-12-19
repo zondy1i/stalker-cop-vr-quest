@@ -21,6 +21,12 @@ final class QuestProfile {
         return saved == 90 ? 90 : 72;
     }
 
+    // Keep the 3/3S native build's pacing choices independent of prior AppSW builds.
+    // A rollback still sees the original preferences. Quest 2 keeps its defaults.
+    String refreshKey() { return mIsQuest2 ? "vr_refresh_hz" : "native_vr_refresh_hz"; }
+    String warpKey() { return mIsQuest2 ? "app_warp" : "native_app_warp"; }
+    boolean defaultWarp() { return mIsQuest2; }
+
     int eyeSize(int preset) {
         switch (preset) {
             case PRESET_PERF: return mIsQuest2 ? 1024 : 1184;
@@ -36,10 +42,18 @@ final class QuestProfile {
             + (russian ? " -copvr_lang_rus" : " -copvr_lang_eng")
             + (smoothTurn ? " -copvr_smooth_turn" : "")
             + (warp ? " -copvr_appsw" : "")
-            + " -copvr_stable_aa -copvr_masks -copvr_relief -copvr_contacts -copvr_fullbody"
+            + " -copvr_stable_aa -copvr_fused_aa -copvr_masks -copvr_relief -copvr_contacts -copvr_fullbody"
             + " -copvr_skip_base_camera_work -copvr_shadow_face_cull -nointro -nogameintro"
             + " -copvr_stereo_views -copvr_joint_static_tree -copvr_gc_prefetch -copvr_thread_submit -copvr_oled_regions"
-            + " -copvr_dual_frame -copvr_ahead"
+            + " -copvr_warm_gear -copvr_preload_avatar -copvr_gc_compact -copvr_tree_upload"
+            + " -copvr_grass_rows -copvr_leaf_reuse -copvr_gc_remark"
+            + (!mIsQuest2 ? " -copvr_warm_hud -copvr_particle_pool -copvr_voice_lookup" : "")
+            + (!mIsQuest2 && !warp ? " -copvr_grass_pairs" : "")
+            + (!mIsQuest2 && !warp && preset == PRESET_BALANCED
+                ? " -copvr_native_light -copvr_world_leaves -copvr_leaf_cones -copvr_tile_post"
+                    + " -copvr_cloud_pairs -copvr_terrain_pairs"
+                    + (refresh(hz) == 72 ? " -copvr_queue_resources -copvr_terrain_occlusion" : "") : "")
+            + " -copvr_dual_frame -copvr_ahead -copvr_pace_stats"
             + (mIsQuest2 ? " -copvr_quest2 -copvr_no_meta_sharp" : "")
             + (!mIsQuest2 && preset == PRESET_BALANCED ? " -copvr_light_resolve" : "");
     }
@@ -100,6 +114,7 @@ final class QuestProfile {
         cvars.put("r2_volumetric_lights", "off");
         cvars.put("r3_dynamic_wet_surfaces", "off");
         cvars.put("r3_volumetric_smoke", "off");
+        cvars.put("r2_soft_water", "off");
         cvars.put("r3_water_refl", "st_opt_off");
         cvars.put("r3_water_refl_half_depth", "off");
         cvars.put("r3_water_refl_jitter", "off");
@@ -124,7 +139,6 @@ final class QuestProfile {
             cvars.put("r2_slight_fade", "0.45");
             cvars.put("r2_ls_bloom_kernel_scale", "0.0");
             cvars.put("r2_detail_bump", "off");
-            cvars.put("r2_soft_water", "off");
             cvars.put("r2_soft_particles", "off");
             cvars.put("r__detail_radius", "64");
             cvars.put("r__detail_density", "0.68");
@@ -143,7 +157,6 @@ final class QuestProfile {
             cvars.put("r2_slight_fade", "1.0");
             cvars.put("r2_ls_bloom_kernel_scale", "0.0");
             cvars.put("r2_detail_bump", "on");
-            cvars.put("r2_soft_water", "on");
             cvars.put("r2_soft_particles", "off");
             cvars.put("r__detail_radius", "80");
             cvars.put("r__detail_density", "0.46");
@@ -163,7 +176,6 @@ final class QuestProfile {
             cvars.put("r2_slight_fade", "0.85");
             cvars.put("r2_ls_bloom_kernel_scale", "0.0");
             cvars.put("r2_detail_bump", "on");
-            cvars.put("r2_soft_water", "off");
             cvars.put("r2_soft_particles", "off");
             cvars.put("r__detail_radius", "64");
             cvars.put("r__detail_density", "0.46");
@@ -187,7 +199,6 @@ final class QuestProfile {
     {
         cvars.put("r2_smap_size", "1024");
         cvars.put("r2_ls_bloom_kernel_scale", "0.0");
-        cvars.put("r2_soft_water", "off");
         cvars.put("r2_soft_particles", "off");
         cvars.put("r2_sun_details", "off");
         cvars.put("r2_steep_parallax", "off");

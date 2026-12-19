@@ -262,10 +262,14 @@ void CALifeStorageManager::save(NET_Packet& net_packet)
     save(game_name.c_str(), !!net_packet.r_u8());
 }
 
+namespace copvr_game { void settleMagazinesForSave(); }
+
 void CALifeStorageManager::prepare_objects_for_save()
 {
     // Export enabled physics shells, never the temporary VR held/frozen state.
     if(strstr(Core.Params,"-copvr")) {
+        // Ammo box counts are exported by ClientSend, before ClientSave.
+        copvr_game::settleMagazinesForSave();
         copvr_game::releaseWorldItems(false); copvr_game::resetBodyEquipment();
     }
     Level().ClientSend();

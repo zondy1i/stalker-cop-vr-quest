@@ -1,8 +1,16 @@
 #include "stdafx.h"
 #ifdef XR_RENDER_GLES
 #include "rgl_essl_web.h"
+#include "copvr/cable_aa.hpp"
 #include "copvr/grid_shader.hpp"
 #include "copvr/relief_shader.hpp"
+#include "copvr/post_resolve.hpp"
+#include "copvr/leaf_sample.hpp"
+#include "copvr/grass_shader.hpp"
+#include "copvr/opaque_light.hpp"
+#include "copvr/sky_visibility.hpp"
+#include "copvr/terrain_pairs.hpp"
+#include "copvr/local_light_programs.hpp"
 #endif
 #include "r2.h"
 
@@ -350,7 +358,9 @@ HRESULT CRender::shader_compile(pcstr name, IReader* fs, pcstr pFunctionName,
     //	Igor: need restart options
     // Soft water
     {
-        const bool softWater = RImplementation.o.advancedpp && ps_r2_ls_flags.test(R2FLAG_SOFT_WATER);
+        // Keep both Quest water passes on the standard path even with an old user.ltx or a direct launch.
+        const bool softWater = RImplementation.o.advancedpp && ps_r2_ls_flags.test(R2FLAG_SOFT_WATER)
+            && !strstr(Core.Params, "-copvr");
         appendShaderOption(softWater, "USE_SOFT_WATER", "1");
     }
 
@@ -518,14 +528,35 @@ HRESULT CRender::shader_compile(pcstr name, IReader* fs, pcstr pFunctionName,
     const bool grassVertex = detailVertex && strstr(Core.Params, "-copvr_masks");
     const bool stableEdge = pTarget[0]=='p' && strstr(Core.Params,"-copvr_stable_aa") &&
         (strstr(name, "combine_2_naa") || strstr(name, "combine_2_NAA"));
+    const bool fastPost=stableEdge && strstr(Core.Params,"-copvr_fused_aa");
+    const bool reuseLeaf = pTarget[0]=='p' && strstr(Core.Params, "-copvr_leaf_reuse") &&
+        (strstr(name, "deffer_base_aref_bump") || strstr(name, "deffer_base_lmh_aref_bump")) &&
+        !strstr(name, "-hq") && !strstr(name, "(copvr_model)");
     const bool reliefGrass = detailVertex && strstr(Core.Params, "-copvr_relief");
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+    const bool packGrass = grassVertex && reliefGrass && strstr(Core.Params, "-copvr_grass_pairs");
+    const auto lightPass = pTarget[0]=='p' && strstr(Core.Params,"-copvr_native_light") ?
+        copvr::opaque::identify(name) : copvr::opaque::Pass::other;
+    const bool nativeLight = lightPass!=copvr::opaque::Pass::other;
+    const bool shareClouds = pTarget[0]=='p' && !xr_stricmp(name,"clouds") &&
+        strstr(Core.Params,"-copvr_cloud_pairs");
+    const bool terrainPairs = pTarget[0]=='p' && !xr_stricmp(name,"deffer_impl_flat_d") &&
+        strstr(Core.Params,"-copvr_terrain_pairs");
+#else
+    const bool terrainPairs = false;
+    const bool shareClouds = false;
+    const bool packGrass = false;
+    const bool nativeLight = false;
+#endif
     const bool reliefModel = pTarget[0]=='p' && strstr(name, "(copvr_model)");
     const bool reliefLight = pTarget[0]=='p' && strstr(Core.Params, "-copvr_contacts") &&
         (!xr_stricmp(name, "combine_1_nomsaa") || !xr_stricmp(name, "combine_1"));
     strconcat(sizeof(filename), filename, "gl" DELIMITER, name, ".", extension, DELIMITER,
-        reliefGrass && grassVertex ? "relief_grass_v1_" :
+        terrainPairs ? "terrain_pairs_v1_" : shareClouds ? "cloud_pair_v1_" : nativeLight ? "native_light_v1_" :
+        packGrass ? "relief_grass_pairs_v2_" : reliefGrass && grassVertex ? "relief_grass_v1_" :
         reliefGrass || reliefModel || reliefLight ? "relief_v1_" :
-        grassVertex ? "grass_v2_" : stableEdge ? "stride_v1_" : "", sh_name.c_str());
+        reuseLeaf ? "leaf_reuse_v1_" :
+        grassVertex ? "grass_v2_" : fastPost ? "direct_v1_" : stableEdge ? "stride_v1_" : "", sh_name.c_str());
     if (GLAD_GL_ARB_get_program_binary && GLAD_GL_ARB_separate_shader_objects)
     {
         string_path file;
@@ -644,6 +675,8 @@ HRESULT CRender::shader_compile(pcstr name, IReader* fs, pcstr pFunctionName,
         // In the unjittered TAA profile, preserve thin slanted lines before
         // temporal resolve. Unmodulated one-pixel ridges still need smoothing.
         if (stableEdge) {
+            if(fastPost && copvr::post::specialize(joined))
+                Msg("* CoPVR: specialized final combine %s",name);
             constexpr char term[]="subpixD * subpixD * 0.60";
             const auto offset=joined.find(term);
             if(offset!=std::string::npos){
@@ -656,9 +689,68 @@ HRESULT CRender::shader_compile(pcstr name, IReader* fs, pcstr pFunctionName,
             const auto term=joined.find("subpixD * subpixD * 0.60");
             if(term!=std::string::npos) joined.replace(joined.find("0.60",term),4,"0.30");
         }
-        const std::string essl = essl::rewrite(joined, pTarget[0] == 'v');
+        std::string specialized;
+#if defined(XR_PLATFORM_ANDROID)
+        if (pTarget[0] == 'v' && strstr(name, "(copvr_cable)"))
+        {
+            specialized = joined;
+            if (!copvr::cable::specialize(specialized))
+                specialized.clear();
+        }
+        const bool stockMask = lightPass==copvr::opaque::Pass::mask &&
+            copvr::opaque::compatible(copvr::alphareject::detail::lex(joined),lightPass);
+        if (shareClouds)
+        {
+            specialized=joined;
+            if (!copvr::sky::reuseClouds(specialized))
+                specialized.clear();
+        }
+        if (terrainPairs)
+        {
+            specialized=joined;
+            if (!copvr::terrain::pairLayers(specialized))
+                specialized.clear();
+        }
+        if (nativeLight && lightPass!=copvr::opaque::Pass::mask)
+        {
+            specialized=joined;
+            if (!copvr::opaque::specialize(specialized,name))
+                specialized.clear();
+        }
+#endif
+        if (reuseLeaf || packGrass)
+        {
+            specialized = joined;
+            if (!(packGrass ? copvr::grass::specialize(specialized) : copvr::leaf::specialize(specialized)))
+                specialized.clear();
+            else
+                Msg("* CoPVR: %s %s", packGrass ? "two-row grass" : "reusing foliage sample", name);
+        }
+        const std::string essl = essl::rewrite(specialized.empty() ? joined : specialized, pTarget[0] == 'v');
         pcstr esslSource = essl.c_str();
         program = create_shader(pTarget, &esslSource, 1, filename, result, nullptr);
+#if defined(XR_PLATFORM_ANDROID)
+        if (terrainPairs || shareClouds)
+            Msg("* CoPVR paired layers: %s specialized=%u",name,unsigned(!specialized.empty() && program));
+        const auto localPass=strstr(Core.Params,"-copvr_native_light") ?
+            copvr::local::identify(name,pTarget[0]) : copvr::local::ProgramCheck{};
+        if (localPass.bit)
+            copvr::local::programs.note(localPass,program && copvr::local::stock(localPass,joined));
+        if (nativeLight)
+        {
+            if (lightPass==copvr::opaque::Pass::mask)
+                copvr::opaque::maskShader.store(stockMask ? program : 0u);
+            Msg("* CoPVR native light: %s stockMask=%u specialized=%u",name,
+                unsigned(stockMask && program),unsigned(!specialized.empty() && program));
+        }
+#endif
+        if (!program && !specialized.empty())
+        {
+            Msg("* CoPVR: retrying original shader %s", name);
+            const std::string original = essl::rewrite(joined, pTarget[0]=='v');
+            pcstr fallback = original.c_str();
+            program = create_shader(pTarget, &fallback, 1, filename, result, nullptr);
+        }
 #else
         program = create_shader(pTarget, sources.get(), sources.length(), filename, result, nullptr);
 #endif

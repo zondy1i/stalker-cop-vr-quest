@@ -11,7 +11,7 @@
 // SSA values. It cannot dereference a visual, shader, camera or graph.
 namespace xray::render::RENDER_NAMESPACE::parallel_static {
 using namespace R_dsgraph;
-struct Item { SPass* pass; dxRender_Visual* visual; float ssa; u32 index; };
+struct Item { SPass* pass; dxRender_Visual* visual; float ssa; u32 index,visualType; };
 struct Work {
     std::vector<Item> items;
     mapNormalPasses_T staging;
@@ -23,7 +23,7 @@ struct Work {
         const double t=copvr::profileClockMs();
         for(const auto& item:items){
             auto& dst=staging[item.index][item.pass];
-            dst.emplace_back(_NormalItem{item.ssa,item.visual});
+            dst.emplace_back(_NormalItem{item.ssa,item.visualType,item.visual});
             if(item.ssa>dst.ssa)dst.ssa=item.ssa;
         }
         for(unsigned i=0;i<SHADER_PASSES_MAX;i++){
@@ -121,7 +121,7 @@ struct Session {
         mapNormalPasses_T baseline;
         for(const auto& item:w.items){
             auto& bucket=baseline[item.index][item.pass];
-            bucket.emplace_back(_NormalItem{item.ssa,item.visual});
+            bucket.emplace_back(_NormalItem{item.ssa,item.visualType,item.visual});
             if(item.ssa>bucket.ssa)bucket.ssa=item.ssa;
         }
         for(unsigned i=0;i<SHADER_PASSES_MAX;i++){
@@ -134,7 +134,8 @@ struct Session {
                 if(ref.second.size()!=sorted.size())return false;
                 std::sort(ref.second.begin(),ref.second.end(),[](const auto& a,const auto& b){return a.ssa>b.ssa;});
                 for(size_t j=0;j<sorted.size();j++)
-                    if(sorted[j].pVisual!=ref.second[j].pVisual||sorted[j].ssa!=ref.second[j].ssa)return false;
+                    if(sorted[j].pVisual!=ref.second[j].pVisual||sorted[j].ssa!=ref.second[j].ssa||
+                       sorted[j].visualType!=ref.second[j].visualType)return false;
             }
         }
         return true;

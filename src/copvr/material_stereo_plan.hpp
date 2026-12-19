@@ -13,13 +13,23 @@ void materialStereoPlan(const Runs& left,const Runs& right,std::vector<MaterialS
     std::size_t l=0,r=0;
     while(l<left.size()&&r<right.size()){
         if(same(left[l],right[r])){output.push_back({l++,r++});continue;}
-        std::size_t bestL=none,bestR=none,bestCost=none;
-        for(std::size_t dl=0;dl<=lookahead&&l+dl<left.size();++dl)
-            for(std::size_t dr=0;dr<=lookahead&&r+dr<right.size();++dr)
-                if(dl+dr<bestCost&&same(left[l+dl],right[r+dr])){bestL=l+dl;bestR=r+dr;bestCost=dl+dr;}
-        if(bestL==none){output.push_back({l++,none});continue;}
-        while(l<bestL)output.push_back({l++,none});while(r<bestR)output.push_back({none,r++});
+        // Search in increasing total skips. The first hit wins, with fewer
+        // skipped left runs breaking ties exactly as in the row-major search.
+        const auto dl=std::min(lookahead,left.size()-1-l);
+        const auto dr=std::min(lookahead,right.size()-1-r);
+        bool paired=false;
+        for(std::size_t cost=1;!paired&&cost<=dl+dr;++cost){
+            const auto upper=std::min(dl,cost);
+            for(std::size_t x=cost>dr?cost-dr:0;x<=upper;++x){
+                if(!same(left[l+x],right[r+(cost-x)]))continue;
+                for(std::size_t i=0;i<x;++i)output.push_back({l++,none});
+                for(std::size_t i=0;i<cost-x;++i)output.push_back({none,r++});
+                output.push_back({l++,r++});paired=true;break;
+            }
+        }
+        if(!paired)output.push_back({l++,none});
     }
-    while(l<left.size())output.push_back({l++,none});while(r<right.size())output.push_back({none,r++});
+    while(l<left.size())output.push_back({l++,none});
+    while(r<right.size())output.push_back({none,r++});
 }
 }

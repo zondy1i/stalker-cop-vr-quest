@@ -1,9 +1,13 @@
 #pragma once
 #include <string>
 #include <stdexcept>
+#include <optional>
 #include "temporal_frame.hpp"
 #include "temporal_shaders.hpp"
 #include "sealed_xr.hpp"
+#if defined(__ANDROID__)
+#include "r8.hpp"
+#endif
 
 namespace copvr::temporal {
 // Called only with the engine's EGL context, outside recorded renderer calls.
@@ -143,11 +147,14 @@ inline void checkGL(const char* op){
 
 struct Pipeline {
     Frame last;
-    bool valid{},disabled{},ready{};
+    bool valid{},disabled{},ready{},fused{},direct{},srgb{};
+    unsigned delivered{};
     unsigned submissions{},phase{},done{},warped{},resolved{},ping{},mw{},mh{},outW{},outH{};
     unsigned incomplete{},skipped{};
     GLuint fbo{},vao{},vbo{},sampler[2]{},history[4]{},objects{},matchDepth{};
-    Program box,taa,warp,surface,grass;
+    Program box,taa,warp,surface,grass,cameraResolve;
+    Program referenceTaa,referenceCamera;
+    unsigned cameraMask{};
     GLuint grassVao{},grassBuffer{};
     GLint wave{},oldWave{},directions{},quant{};
     GLuint surfaceVao{},strapBuffer{};
@@ -163,12 +170,13 @@ struct Pipeline {
         glDeleteVertexArrays(1,&vao);glDeleteBuffers(1,&vbo);
         glDeleteVertexArrays(1,&surfaceVao);glDeleteBuffers(1,&strapBuffer);
         glDeleteVertexArrays(1,&grassVao);glDeleteBuffers(1,&grassBuffer);
-        for(auto id:{box.id,taa.id,warp.id,surface.id,grass.id}) if(id)glDeleteProgram(id);
+        for(auto id:{box.id,taa.id,cameraResolve.id,referenceTaa.id,referenceCamera.id,warp.id,surface.id,grass.id})
+            if(id)glDeleteProgram(id);
         *this=Pipeline{};
     }
     void start(){
         pairedMeshes.clear();
-        done=warped=resolved=0;
+        done=warped=resolved=delivered=cameraMask=0;
     }
     void commit(Frame& f,bool submitted) {
         // A missing eye can occur during a scene change. Invalidate this
@@ -190,6 +198,79 @@ struct Pipeline {
         if(glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
             throw std::runtime_error("incomplete temporal FBO");
         glViewport(0,0,width,height);
+    }
+    // X-Ray already produces display-encoded RGB. A second output must
+    // preserve these bytes in an sRGB swapchain, including on dark edges.
+    static constexpr GLenum srgbWrite=0x8DB9; // GL_FRAMEBUFFER_SRGB_EXT
+    static bool controlsSRGB(){
+        GLint count=0;
+        glGetIntegerv(GL_NUM_EXTENSIONS,&count);
+        for(GLint i=0;i<count;++i){
+            auto ext=reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS,i));
+            if(ext && std::strcmp(ext,"GL_EXT_sRGB_write_control")==0)return true;
+        }
+        return false;
+    }
+    void initResolve(Host& h){
+        const auto format=h.eyes[0].format;
+        srgb=format==GL_SRGB8_ALPHA8;
+        fused=h.temporalMode==4;
+        bool nativeResolve=fused && !h.warpReady && outW==h.inputWidth && outH==h.inputHeight;
+        bool reference=false,compare=false;
+#if defined(__ANDROID__)
+        reference=r8::mode()==r8::Mode::off;
+        compare=r8::comparing();
+#endif
+        direct=fused && format==h.eyes[1].format &&
+            !h.eyes[0].images.empty() && !h.eyes[1].images.empty() &&
+            (format==GL_RGBA8 || (srgb && controlsSRGB()));
+        for(;;){
+            try{
+                std::string source=std::string(common)+reprojection;
+                if(h.temporalMode>=3)source+="\n#define COPVR_STABLE\n";
+                if(fused)source+="\n#define COPVR_FUSED\n";
+                if(nativeResolve)source+="\n#define COPVR_NATIVE_RESOLVE\n";
+                if(direct)source+="\n#define COPVR_DUAL_COLOR\n";
+                if(nativeResolve && reference)source+="\n#define COPVR_REFERENCE_SEARCH\n";
+                taa.create(fullscreen,source+taaFragment);
+                // Keep the universal program for object motion, resets and
+                // position buffers. Build both programs during initialization.
+                if(nativeResolve){
+                    // Compile the old search only for the isolated A/B test.
+                    // No program construction or relinking on a block boundary.
+                    if(compare && !reference){
+                        std::string base=source+"\n#define COPVR_REFERENCE_SEARCH\n";
+                        referenceTaa.create(fullscreen,base+taaFragment);
+                        base.insert(base.find('\n')+1,"#define COPVR_CAMERA_ONLY\n");
+                        referenceCamera.create(fullscreen,base+taaFragment);
+                    }
+                    try{
+                        source.insert(source.find('\n')+1,"#define COPVR_CAMERA_ONLY\n");
+                        cameraResolve.create(fullscreen,source+taaFragment);
+                    }catch(const std::runtime_error& error){
+                        if(cameraResolve.id)glDeleteProgram(cameraResolve.id);
+                        cameraResolve.id=0;
+                        xrLog(std::string("Optional camera resolve unavailable: ")+error.what());
+                    }
+                }
+                return;
+            }catch(const std::runtime_error& error){
+                if(!fused)throw;
+                for(auto* pr:{&taa,&referenceTaa,&referenceCamera}){
+                    if(pr->id)glDeleteProgram(pr->id);
+                    pr->id=0;
+                }
+                if(nativeResolve && !reference){
+                    xrLog(std::string("Retrying native AA with original search: ")+error.what());
+                    reference=true;
+                    continue;
+                }
+                if(nativeResolve)nativeResolve=false;
+                else if(direct)direct=false;
+                else fused=false;
+                xrLog(std::string("Retrying AA without optional path: ")+error.what());
+            }
+        }
     }
     void init(Host& h){
         mw=h.warpReady?h.motion[0].width:(h.inputWidth+2)/3;
@@ -219,10 +300,11 @@ struct Pipeline {
         };
         allocate(objects,GL_RGBA16F,mw,mh);allocate(matchDepth,GL_DEPTH_COMPONENT24,mw,mh);
         target(objects,matchDepth,mw,mh);
-        box.create(boxVertex,std::string(common)+boxFragment);
+        // Only AppSW replays meshes and needs silhouette support checks.
+        box.create(boxVertex,std::string(common)+(h.warpReady ? "" : "\n#define COPVR_PROXY_ONLY\n")+boxFragment);
         if(h.temporalMode){
             for(auto& image:history)allocate(image,GL_RGBA8,outW,outH);
-            taa.create(fullscreen,std::string(common)+reprojection+(h.temporalMode==3?"\n#define COPVR_STABLE\n":"")+taaFragment);
+            initResolve(h);
         }
         if(h.warpReady){
             warp.create(fullscreen,std::string(common)+reprojection+warpFragment);
@@ -254,7 +336,9 @@ struct Pipeline {
         }
         checkGL("temporal init");
         xrLog("Temporal initialized AA="+std::to_string(h.temporalMode)+" AppSW="+std::to_string(h.warpReady)+
-            " output="+std::to_string(outW)+"x"+std::to_string(outH));
+            " output="+std::to_string(outW)+"x"+std::to_string(outH)+
+            " fused="+std::to_string(fused)+" direct="+std::to_string(direct)+
+            " cameraResolve="+std::to_string(cameraResolve.id!=0));
         ready=true;
     }
 
@@ -351,17 +435,52 @@ struct Pipeline {
         glVertexAttribPointer(1,1,GL_FLOAT,GL_FALSE,0,nullptr);
     }
 
-    void produce(Host& h,const Frame& f,int eye,GLuint color){
-        State restore;
+    void drawHistory(){
+        // Full viewport and write mask, no scissor, blending or depth test.
+        // This is the new ping image. The sampled history is the other one.
+        const GLenum color=GL_COLOR_ATTACHMENT0;
+        glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER,1,&color);
+        glDrawArrays(GL_TRIANGLES,0,3);
+    }
+    bool drawPair(GLuint destination){
+        // The FBO belongs to this pipeline. Attachment zero always contains
+        // the eye's persistent history. Never keep a released XR attachment.
+        const GLenum colors[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1};
+        const bool encode=srgb && glIsEnabled(srgbWrite);
+        if(encode)glDisable(srgbWrite);
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,colors[1],GL_TEXTURE_2D,destination,0);
+        glDrawBuffers(2,colors);
+        const GLenum status=glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
+        GLenum error=glGetError();
+        if(status==GL_FRAMEBUFFER_COMPLETE && !error){
+            // Both the new history and the acquired eye are overwritten.
+            glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER,2,colors);
+            glDrawArrays(GL_TRIANGLES,0,3);
+            error=glGetError();
+        }
+        glDrawBuffers(1,colors);
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,colors[1],GL_TEXTURE_2D,0,0);
+        if(encode)glEnable(srgbWrite);
+        checkGL("temporal MRT cleanup");
+        if(status==GL_FRAMEBUFFER_COMPLETE && !error)return true;
+        xrLog("Temporal direct output rejected, using copy. status="+std::to_string(status)+
+            " error="+std::to_string(error));
+        return false;
+    }
+    void produce(Host& h,const Frame& f,int eye,GLuint color,const State* stereoGuard){
+        std::optional<State> restore;
+        if(!stereoGuard)restore.emplace();
         if(!ready)init(h);
         auto bind=[&](unsigned unit,GLenum type,GLuint tex,bool linear){
             glActiveTexture(GL_TEXTURE0+unit);glBindTexture(type,tex);
             glBindSampler(unit,sampler[linear?1:0]);
         };
-        bind(0,GL_TEXTURE_2D_ARRAY,color,true);bind(1,GL_TEXTURE_2D_ARRAY,f.position,false);
-        target(objects,matchDepth,mw,mh);
-        const GLfloat zero[4]={},one=1.f;
-        glClearBufferfv(GL_COLOR,0,zero);glClearBufferfv(GL_DEPTH,0,&one);
+        // A sealed stereo pair uses the same two immutable arrays and
+        // samplers throughout. Only the shader's eye index changes.
+        if(!stereoGuard || !done){
+            bind(0,GL_TEXTURE_2D_ARRAY,color,true);
+            bind(1,GL_TEXTURE_2D_ARRAY,f.position,false);
+        }
         if(!done){
             // Pair once, from the sealed frames. Never suppress the fallback
             // for a changed buffer, missing pose or rejected teleport.
@@ -372,28 +491,62 @@ struct Pipeline {
             matchMeshes(f,last,pairedMeshes);
             instances(f,last,boxes,skinDraws,pairedMeshes);
         }
-        if(!boxes.empty()){
-            glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);
-            glBindVertexArray(vao);glBindBuffer(GL_ARRAY_BUFFER,vbo);
-            if(!done)glBufferData(GL_ARRAY_BUFFER,boxes.size()*sizeof(Instance),boxes.data(),GL_STREAM_DRAW);
-            box.use(f,last,eye);
-            glUniform2f(box.invMotionSize,1.f/mw,1.f/mh);
-            glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,GLsizei(boxes.size()));
+        // An empty motion map used to cost a render-target switch, two
+        // clears and a lookup at every display pixel. The uniform makes all
+        // readers see exactly zero, even if a previous eye left data here.
+        const bool hasObjects=!boxes.empty() || !webbing.empty() || !pairedMeshes.empty() ||
+            (grass.id && !f.grass.empty());
+        if(hasObjects){
+            target(objects,matchDepth,mw,mh);
+            const GLfloat zero[4]={},one=1.f;
+            glClearBufferfv(GL_COLOR,0,zero);glClearBufferfv(GL_DEPTH,0,&one);
+            if(!boxes.empty()){
+                glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);
+                glBindVertexArray(vao);glBindBuffer(GL_ARRAY_BUFFER,vbo);
+                if(!done)glBufferData(GL_ARRAY_BUFFER,boxes.size()*sizeof(Instance),boxes.data(),GL_STREAM_DRAW);
+                box.use(f,last,eye);
+                glUniform2f(box.invMotionSize,1.f/mw,1.f/mh);
+                glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,GLsizei(boxes.size()));
+            }
+            drawSurfaces(f,eye);
+            drawGrass(f,eye);
+            // Only object velocities leave this pass. Never discard XR depth.
+            const GLenum unused=GL_DEPTH_ATTACHMENT;
+            glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER,1,&unused);
         }
-        drawSurfaces(f,eye);
-        drawGrass(f,eye);
-        // Only the object velocities leave this pass. Discard its temporary
-        // depth attachment while it is still tile-local, never the XR depth.
-        const GLenum unused=GL_DEPTH_ATTACHMENT;
-        glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER,1,&unused);
         glBindVertexArray(0);
         bind(2,GL_TEXTURE_2D,objects,false);
         if(f.taa){
             bind(3,GL_TEXTURE_2D,history[(ping^1)*2+eye],true);
             target(history[ping*2+eye],0,outW,outH);
-            glDisable(GL_DEPTH_TEST);taa.use(f,last,eye);
-            glDrawArrays(GL_TRIANGLES,0,3);
-            checkGL("temporal resolve");
+            glDisable(GL_DEPTH_TEST);
+            const bool cameraOnly=cameraResolve.id && f.continuous && f.hardwareDepth && !hasObjects;
+            bool original=false;
+#if defined(__ANDROID__)
+            original=referenceTaa.id && !r8::enabled(f.id);
+#endif
+            const auto& resolve=original ? (cameraOnly ? referenceCamera : referenceTaa)
+                                         : (cameraOnly ? cameraResolve : taa);
+            if(cameraOnly)cameraMask|=1u<<eye;
+            resolve.use(f,last,eye);
+            if(resolve.hasObjects>=0)glUniform1i(resolve.hasObjects,int(hasObjects));
+            if(direct){
+                checkGL("temporal inputs");
+                Lease output(h,h.eyes[eye]);
+                const GLuint dest=output.name();
+                if(!drawPair(dest)){
+                    direct=false;
+                    drawHistory();
+                    checkGL("temporal resolve retry");
+                    h.copyHistory(history[ping*2+eye],dest,outW,outH);
+                    checkGL("temporal copy retry");
+                }
+                xr(output.close(),"color release");
+                delivered|=1u<<eye;
+            }else{
+                drawHistory();
+                checkGL("temporal resolve");
+            }
             resolved|=1u<<eye;
         }
         if(f.warp && (f.continuous || f.skipWarp) && h.warpReady){
@@ -402,7 +555,7 @@ struct Pipeline {
                 target(mv.name(),depth.name(),mw,mh);
                 glEnable(GL_DEPTH_TEST);glDepthFunc(GL_ALWAYS);warp.use(f,last,eye);
                 glUniform2f(warp.invMotionSize,1.f/mw,1.f/mh);
-                glUniform1i(warp.hasObjects,int(!boxes.empty() || !webbing.empty() || meshDraws || (grass.id && !f.grass.empty())));
+                glUniform1i(warp.hasObjects,int(hasObjects));
                 glDrawArrays(GL_TRIANGLES,0,3);
                 glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,0,0);
                 glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,0,0);
@@ -418,15 +571,16 @@ struct Pipeline {
         done|=1u<<eye;
     }
 
-    void copy(Host& h,const Frame& f,unsigned i,GLuint name,GLenum type,GLuint layer){
+    void copy(Host& h,const Frame& f,unsigned i,GLuint name,GLenum type,GLuint layer,const State* stereoGuard=nullptr){
         if(f.active && f.cameras==3 && !disabled && (f.sources&(1u<<i)) && type==GL_TEXTURE_2D_ARRAY && layer==i){
             try{
-                produce(h,f,i,name);
+                produce(h,f,i,name,stereoGuard);
             }catch(const std::exception& e){
                 disabled=true;
                 xrLog(std::string("Temporal disabled for session: ")+e.what());
             }
         }
+        if(delivered&(1u<<i))return;
         if(resolved&(1u<<i)) h.copyResolved(h.eyes[i],history[ping*2+i],GL_TEXTURE_2D,0,true);
         else h.copyResolved(h.eyes[i],name,type,layer);
     }
@@ -436,6 +590,8 @@ struct Pipeline {
         if(submitWarp && f.skipWarp)++skipped;
         if(pair && (submissions++%300)==0)
             xrLog("Temporal frame="+std::to_string(f.id)+" resolved="+std::to_string(resolved)+
+                " directMask="+std::to_string(delivered)+
+                " cameraMask="+std::to_string(cameraMask)+
                 " mv="+std::to_string(warped)+" movingBoxes="+std::to_string(boxes.size())+
                 " continuous="+std::to_string(f.continuous)+" skipWarp="+std::to_string(f.skipWarp)+" owners="+std::to_string(f.owners.size())+
                 " volumes="+std::to_string(f.volumes.size())+

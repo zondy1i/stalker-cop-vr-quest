@@ -3,6 +3,7 @@
 #include "r__sector.h"
 #ifdef XR_RENDER_GLES
 #include "copvr/static_visibility_plan.hpp"
+#include "copvr/renderable_order.hpp"
 #endif
 
 namespace xray::render::RENDER_NAMESPACE
@@ -79,6 +80,7 @@ struct R_dsgraph_structure
     xr_vector<ISpatial*> lstSpatial;
     xr_vector<dxRender_Visual*> lstVisuals;
 #ifdef XR_RENDER_GLES
+    copvr::RenderableOrder<ISpatial> renderableOrder;
     xr_vector<copvr::StaticVisibilityPlan<dxRender_Visual>> staticVisibilityPlans;
     void prepare_static_visibility_plans();
     bool add_static_planned(CSector* sector, const CFrustum& view, u32 planes);

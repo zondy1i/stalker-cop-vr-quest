@@ -3,11 +3,17 @@
 #include "multiview_shader_source.hpp"
 #include "tree_stream_gl.hpp"
 #include "tree_uniform_rows.hpp"
+#include "world_leaf.hpp"
+#if defined(XR_PLATFORM_ANDROID)
+#include "terrain_occlusion_shader.hpp"
+#include "r8.hpp"
+#endif
 #include "packed_tree_source.hpp"
 #include "occlusion_shader_guard.hpp"
 #include "solid_depth_plan.hpp"
 #include "suite_clock.hpp"
 #include "suite_shader.hpp"
+#include "tile_post.hpp"
 #include "light_resolve_shader.hpp"
 #include "native_primary_resources.hpp"
 #include "alpha_reject_source.hpp"
@@ -25,6 +31,9 @@ struct ViewProgram
 {
     GLuint object{}, masked{},streamed{}, banked{}, packed{};
     GLuint rowObject{};
+    GLuint leafObject{},leafCompact{};
+    bool leafCommon{};
+    GLint leafMask{-1},leafLastMask{-1},compactMask{-1},compactLastMask{-1};
     GLint rowLocation{-1},rowCount{},rowMask{-1},rowLastMask{-1};
     bool rowChecked{};
     GLuint alphaObject{};
@@ -39,9 +48,13 @@ struct ViewProgram
     bool tree{};
     bool terrain{};
     bool solidDepth{};
+    bool tilePost{};
     GLuint alternate{};
     GLint alternateMask{-1};
     bool occlusionBounds{};
+#if defined(XR_PLATFORM_ANDROID)
+    bool groundOccluder{}, terrainLeaf{};
+#endif
     std::vector<std::pair<std::string,GLint>> nativeAttributes;
     copvr::nativeprimary::Locations nativeLocations;
     bool nativeReady{};
@@ -119,8 +132,9 @@ struct PairedBindings
 struct PassTables
 {
     PairedBindings paired;
+    engine::ref_ctable compactLeaves[2];
     GLuint source{};
-    engine::ref_ctable shared[2], alpha[2], streamed[2], banked[2], packed[2], rows[2], masked, alternate;
+    engine::ref_ctable shared[2], alpha[2], streamed[2], banked[2], packed[2], rows[2], leaves[2], masked, alternate;
 };
 // ResourceManager interns identical tables. For a different detail scale
 // require identical slots, sampler assignments and all other setup handlers.
@@ -397,6 +411,44 @@ inline void prepareProgram(GLuint original, GLuint vs, GLuint ps, const char* na
         Msg("* CoPVR light resolve: %s source=%u linked=%u",name,unsigned(!modified.empty()),unsigned(program!=0));
         return;
     }
+#if defined(XR_PLATFORM_ANDROID)
+    if (!suiteRequested() && (std::strstr(name,"|combine_2_naa_d|") || std::strstr(name,"|combine_2_NAA_D|")) &&
+        copvr::treestream::flag(Core.Params,"-copvr_tile_post"))
+    {
+        const bool fetch = extension("GL_EXT_shader_framebuffer_fetch");
+        const auto vertex = shaderSource(vs);
+        const auto modified = fetch ? copvr::tilepost::adapt(vertex, shaderSource(ps)) : std::string{};
+        GLuint program = modified.empty() ? 0 : linkViewProgram(vertex, modified);
+        if (program)
+        {
+            bool ready = initializeUniformLayout(original, program, false) &&
+                cachedUniformLocation(program, "s_distort") < 0;
+            for (const char* uniform : {"screen_res", "pos_decompression_params2", "copvr_post_aa", "s_image", "s_position"})
+                ready = ready && cachedUniformLocation(program, uniform) >= 0;
+            for (const char* attribute : {"v_aa_AA_P", "v_aa_AA_Tex0"})
+            {
+                const GLint location = glGetAttribLocation(program, attribute);
+                ready = ready && location >= 0 && location == glGetAttribLocation(original, attribute);
+            }
+            if (ready)
+            {
+                auto& candidate = programs[original];
+                candidate.alternate = program;
+                candidate.tilePost = true;
+            }
+            else
+            {
+                uniformLocations.erase(program);
+                engine::g_uniformShadow.Forget(program);
+                glDeleteProgram(program);
+                program = 0;
+            }
+        }
+        Msg("* CoPVR tile post: %s fetch=%u source=%u linked=%u", name, unsigned(fetch),
+            unsigned(!modified.empty()), unsigned(program != 0));
+        return;
+    }
+#endif
     if(suiteRequested()&&(std::strstr(name,"|combine_2_naa_d|")||std::strstr(name,"|combine_2_NAA_D|"))){
         prepareAlternative(original,programs[original],shaderSource(vs),shaderSource(ps),suite::post,name);
         return;
@@ -407,6 +459,16 @@ inline void prepareProgram(GLuint original, GLuint vs, GLuint ps, const char* na
     candidate.masked=linkViewProgram(maskedViewShader(vertex),fragment);
     if(candidate.masked&&!initializeUniformLayout(original,candidate.masked,false)){glDeleteProgram(candidate.masked);candidate.masked=0;}
     if(candidate.masked){candidate.scalarMaskLocation=glGetUniformLocation(candidate.masked,"copvr_eye_mask");if(candidate.scalarMaskLocation<0){glDeleteProgram(candidate.masked);candidate.masked=0;}}
+#if defined(XR_PLATFORM_ANDROID)
+    if (candidate.masked && copvr::treestream::flag(Core.Params,"-copvr_terrain_occlusion"))
+    {
+        candidate.groundOccluder = !std::strcmp(name,"deffer_impl_flat_d|deffer_impl_flat_d|null") &&
+            glGetAttribLocation(candidate.masked,"v_static_P")==3 &&
+            copvr::terrainocclusion::groundShader(vertex,fragment);
+        candidate.terrainLeaf = !std::strcmp(name,copvr::worldleaf::flatPass) &&
+            copvr::worldleaf::commonMaterialShader(fragment);
+    }
+#endif
     if(suiteRequested()||copvr::treestream::flag(Core.Params,"-copvr_arch_render")||
        copvr::treestream::flag(Core.Params,"-copvr_arch_cpu")||copvr::treestream::flag(Core.Params,"-copvr_solid_depth")||
        copvr::treestream::flag(Core.Params,"-copvr_solid_depth_ab")){
@@ -429,6 +491,46 @@ inline void prepareProgram(GLuint original, GLuint vs, GLuint ps, const char* na
         { glDeleteProgram(candidate.object); candidate.object = 0; }
         if(candidate.object){candidate.maskLocation=glGetUniformLocation(candidate.object,"copvr_eye_mask");if(candidate.maskLocation<0){glDeleteProgram(candidate.object);candidate.object=0;}}
         if(candidate.object&&candidate.tree&&rowTrialRequested())prepareRows(original,candidate,vertex,fragment);
+#if defined(XR_PLATFORM_ANDROID)
+        if (candidate.object && candidate.tree && !std::strcmp(name,copvr::worldleaf::flatPass) &&
+            copvr::treestream::flag(Core.Params,"-copvr_world_leaves") && engine::HW.BaseVertexDrawSupported)
+        {
+            const auto leaf=copvr::worldleaf::adapt(vertex);
+            auto makeLeaf=[&](const std::string& vs,const std::string& ps,bool common,GLuint& result,GLint& location)
+            {
+                const auto object=linkViewProgram(viewShader(vs,true,true,common),viewShader(ps,false,true,common));
+                if (!object) return false;
+                const auto mask=cachedUniformLocation(object,"copvr_eye_mask");
+                if (mask<0 || glGetAttribLocation(object,"v_tree_P")!=3 ||
+                    glGetAttribLocation(object,"v_tree_Nh")!=5 || glGetAttribLocation(object,"v_tree_tc")!=8 ||
+                    !initializeUniformLayout(original,object,true,true,true,common))
+                {
+                    uniformLocations.erase(object);
+                    glDeleteProgram(object);
+                    return false;
+                }
+                location=mask;
+                result=object;
+                return true;
+            };
+            if (!leaf.empty())
+            {
+                const bool common=copvr::treestream::flag(Core.Params,"-copvr_leaf_cones") &&
+                    copvr::worldleaf::commonMaterialShader(fragment);
+                candidate.leafCommon=common && makeLeaf(leaf,fragment,true,candidate.leafObject,candidate.leafMask);
+                if (!candidate.leafCommon) makeLeaf(leaf,fragment,false,candidate.leafObject,candidate.leafMask);
+                if (candidate.leafObject) ++copvr::worldleaf::linkedPrograms;
+                if (candidate.leafCommon && copvr::r8::mode()!=copvr::r8::Mode::off)
+                {
+                    std::string v,p;
+                    if (copvr::worldleaf::compactVaryings(vertex,fragment,v,p))
+                        makeLeaf(v,p,true,candidate.leafCompact,candidate.compactMask);
+                }
+            }
+            Msg("* CoPVR world leaves: %s source=%u linked=%u scalar=%u compact=%u",name,
+                unsigned(!leaf.empty()),unsigned(candidate.leafObject!=0),unsigned(candidate.leafCommon),unsigned(candidate.leafCompact!=0));
+        }
+#endif
         if(candidate.object&&alphaRequested())prepareAlpha(original,candidate,vertex,fragment,name);
         if(candidate.object)prepareBanked(original,candidate,vertex,fragment);
         if(candidate.object&&std::strstr(Core.Params,"-copvr_native_primary")){
@@ -566,6 +668,10 @@ inline PassTables& tables(engine::SPass* pass,bool streamed=false,bool packed=fa
         for (int eye = 0; eye < 2; ++eye) result.shared[eye] = constantTable(pass, program.object, eye, program.tree);
     if(program.rowObject&&!result.rows[0])
         for(int eye=0;eye<2;++eye)result.rows[eye]=constantTable(pass,program.rowObject,eye,true,true);
+    if(program.leafObject&&!result.leaves[0])
+        for(int eye=0;eye<2;++eye)result.leaves[eye]=constantTable(pass,program.leafObject,eye,true,true,false,program.leafCommon);
+    if(program.leafCompact&&!result.compactLeaves[0])
+        for(int eye=0;eye<2;++eye)result.compactLeaves[eye]=constantTable(pass,program.leafCompact,eye,true,true,false,true);
     if(program.alphaObject&&!result.alpha[0])
         for(int eye=0;eye<2;++eye)result.alpha[eye]=constantTable(pass,program.alphaObject,eye,program.tree,false,false,gbufferSharedRequested());
     if(streamed&&program.streamed&&!result.streamed[0])
@@ -595,7 +701,9 @@ inline void forgetProgram(GLuint original)
     const auto found = programs.find(original); if (found == programs.end()) return;
     for (auto it = passTables.begin(); it != passTables.end();)
         if (it->second.source == original) it = passTables.erase(it); else ++it;
-    for (auto object : {found->second.object, found->second.masked,found->second.streamed,found->second.banked,found->second.packed,found->second.rowObject,found->second.alphaObject,found->second.alternate})
+    if (found->second.leafObject && copvr::worldleaf::linkedPrograms)
+        --copvr::worldleaf::linkedPrograms;
+    for (auto object : {found->second.object, found->second.masked,found->second.streamed,found->second.banked,found->second.packed,found->second.rowObject,found->second.alphaObject,found->second.alternate,found->second.leafObject,found->second.leafCompact})
         if (object) { uniformLocations.erase(object);engine::g_uniformShadow.Forget(object); glDeleteProgram(object); }
     programs.erase(found);
 }

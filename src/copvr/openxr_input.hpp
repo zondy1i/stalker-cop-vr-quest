@@ -1,6 +1,7 @@
 #pragma once
 #define XR_NO_PROTOTYPES
 #include <openxr/openxr.h>
+#include <stdexcept>
 #include "interaction.hpp"
 
 namespace copvr {
@@ -16,9 +17,18 @@ class OpenXRInput {
     std::array<XrSpace,2> grips_{},aims_{};
     XrSpace head_{},floor_{};
     std::optional<Quaternion> stageHead_;
+    // Instance-local dispatch. Poses and button values are still sampled
+    // every frame at the runtime's predicted display time.
+    PFN_xrLocateSpace locateSpace_{};
+    PFN_xrSyncActions syncActions_{};
+    PFN_xrGetActionStatePose getActionStatePose_{};
+    PFN_xrGetActionStateFloat getActionStateFloat_{};
+    PFN_xrGetActionStateVector2f getActionStateVector2f_{};
+    PFN_xrGetActionStateBoolean getActionStateBoolean_{};
     template<class T> T proc(const char* name) const {
         PFN_xrVoidFunction fn{};
         check(get_(instance_,name,&fn),name);
+        if(!fn)throw std::runtime_error(name);
         return reinterpret_cast<T>(fn);
     }
     static void check(XrResult,const char*);

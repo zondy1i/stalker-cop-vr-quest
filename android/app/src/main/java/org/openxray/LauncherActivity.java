@@ -24,6 +24,10 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.ArrayAdapter;
+import android.widget.Spinner;
+import android.widget.LinearLayout;
+import java.util.ArrayList;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -39,7 +43,7 @@ import java.util.concurrent.Executors;
 public class LauncherActivity extends Activity {
     private static final String PREFS = "OpenXRayPrefs";
     private static final String LANGUAGE = "launcher_language";
-    private static final int PICK_FOLDER = 1001, FILE_PERMISSION = 1002;
+    private static final int PICK_FOLDER = 1001, FILE_PERMISSION = 1002, STORE = 1003;
     private static final int[] CARDS = { R.id.performance, R.id.balanced, R.id.quality };
     private static final int[] NAMES = { R.string.perf, R.string.balanced, R.string.quality };
     private static final String[] LANGUAGES = { "system", "ru", "en" };
@@ -78,9 +82,9 @@ public class LauncherActivity extends Activity {
         device = quest2 ? "quest2" : "quest3";
         boolean previousDevice = !device.equals(prefs.getString("vr_profile_device", device));
         preset = previousDevice ? QuestProfile.PRESET_BALANCED : QuestProfile.preset(prefs.getInt("vr_preset", 1));
-        hz = previousDevice ? 72 : QuestProfile.refresh(prefs.getInt("vr_refresh_hz", 72));
+        hz = previousDevice ? 72 : QuestProfile.refresh(prefs.getInt(profile.refreshKey(), 72));
         smooth = prefs.getBoolean("vr_smooth_turn", false);
-        warp = prefs.getBoolean("app_warp", true);
+        warp = prefs.getBoolean(profile.warpKey(), profile.defaultWarp());
         language = prefs.getString(LANGUAGE, "system");
         String saved = prefs.getString("game_dir", GameFolder.DEFAULT);
         directory = new File(saved.trim().isEmpty() ? GameFolder.DEFAULT : saved);
@@ -110,6 +114,9 @@ public class LauncherActivity extends Activity {
         findViewById(R.id.guide).setOnClickListener(v -> showGuide());
         findViewById(R.id.folder).setOnClickListener(v -> chooseFolder());
         findViewById(R.id.launch).setOnClickListener(v -> launch());
+        findViewById(R.id.steamStore).setOnClickListener(v -> store(true));
+        findViewById(R.id.gogStore).setOnClickListener(v -> store(false));
+        findViewById(R.id.voices).setOnClickListener(v -> languages());
         link(R.id.github, "https://github.com/zondy1i");
         link(R.id.telegram, "https://t.me/zondybtw");
         link(R.id.issues, "https://github.com/zondy1i/stalker-cop-vr-quest/issues");
@@ -141,8 +148,8 @@ public class LauncherActivity extends Activity {
         findViewById(id).setOnClickListener(v -> {
             change.run();
             prefs.edit().putString("vr_profile_device", device).putInt("vr_preset", preset)
-                .putInt("vr_refresh_hz", hz).putBoolean("vr_smooth_turn", smooth)
-                .putBoolean("app_warp", warp).apply();
+                .putInt(profile.refreshKey(), hz).putBoolean("vr_smooth_turn", smooth)
+                .putBoolean(profile.warpKey(), warp).apply();
             showOptions();
         });
     }
@@ -213,6 +220,54 @@ public class LauncherActivity extends Activity {
         findViewById(R.id.folder).setVisibility(ready ? View.VISIBLE : View.GONE);
         ((Button)findViewById(R.id.launch)).setText(!access ? R.string.allow : ready ? R.string.play : R.string.choose);
         return ready;
+    }
+
+    private void store(boolean steam) {
+        if (!hasAccess()) { requestAccess(); return; }
+        Intent intent = new Intent(this, StoreActivity.class);
+        intent.putExtra("steam", steam).putExtra("russian", russian);
+        if (checkFolder()) intent.putExtra("current", directory.getPath());
+        startActivityForResult(intent, STORE);
+    }
+
+    private Spinner languageList(LinearLayout box, int label, List<String> codes, String key) {
+        TextView title = new TextView(this);
+        title.setText(label);
+        title.setTextColor(0xFFF2C582);
+        box.addView(title);
+        List<String> names = new ArrayList<>();
+        codes.add("");
+        names.add(getString(R.string.auto));
+        for (VoicePacks p : VoicePacks.values()) {
+            if (label == R.string.voice_language && (!hasAccess() || !p.installed(directory))) continue;
+            codes.add(p.code);
+            names.add(p.label);
+        }
+        if (label == R.string.text_language) { codes.add("cze"); names.add("Čeština"); }
+        Spinner spinner = new Spinner(this, Spinner.MODE_DIALOG);
+        spinner.setPrompt(getString(label));
+        spinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
+        spinner.setSelection(Math.max(0, codes.indexOf(prefs.getString(key, ""))));
+        box.addView(spinner);
+        return spinner;
+    }
+
+    private void languages() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = Math.round(22 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad/2, pad, pad/2);
+        List<String> texts = new ArrayList<>(), voices = new ArrayList<>();
+        Spinner text = languageList(box, R.string.text_language, texts, "game_text");
+        Spinner voice = languageList(box, R.string.voice_language, voices, "game_voice");
+        TextView hint = new TextView(this);
+        hint.setText(R.string.voices_hint);
+        box.addView(hint);
+        new AlertDialog.Builder(this).setTitle(R.string.audio_options).setView(box)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok, (d, w) -> prefs.edit()
+                .putString("game_text", texts.get(text.getSelectedItemPosition()))
+                .putString("game_voice", voices.get(voice.getSelectedItemPosition())).apply()).show();
     }
 
     private void showGuide() {
@@ -299,6 +354,11 @@ public class LauncherActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == STORE && resultCode == RESULT_OK && data != null) {
+            selectFolder(data.getStringExtra("game_dir"));
+            prefs.edit().putString("game_voice", data.getStringExtra("game_voice")).apply();
+            return;
+        }
         if (requestCode != PICK_FOLDER || resultCode != RESULT_OK || data == null || data.getData() == null) return;
         try {
             String[] parts = DocumentsContract.getTreeDocumentId(data.getData()).split(":", 2);
@@ -328,7 +388,7 @@ public class LauncherActivity extends Activity {
         for (int id : new int[]{ R.id.performance, R.id.balanced, R.id.quality,
                 R.id.hz72, R.id.hz90, R.id.snap, R.id.smooth, R.id.warpOn, R.id.warpOff,
                 R.id.systemLanguage, R.id.russian, R.id.english, R.id.guide, R.id.folder, R.id.launch,
-                R.id.github, R.id.telegram, R.id.issues })
+                R.id.steamStore, R.id.gogStore, R.id.voices, R.id.github, R.id.telegram, R.id.issues })
             findViewById(id).setEnabled(!value);
         if (value) ((Button)findViewById(R.id.launch)).setText(R.string.preparing);
         else checkFolder();
@@ -342,7 +402,9 @@ public class LauncherActivity extends Activity {
         ++search;
         File game = directory;
         int graphics = preset;
-        String args = profile.arguments(graphics, hz, smooth, warp, russian);
+        String args = profile.arguments(graphics, hz, smooth, warp, russian)
+            .replace(russian ? " -copvr_lang_rus" : " -copvr_lang_eng",
+                VoicePacks.arguments(game, prefs.getString("game_text", ""), prefs.getString("game_voice", ""), russian));
         prefs.edit().putString("game_dir", game.getPath()).apply();
         busy(true);
         IO.execute(() -> {
@@ -369,6 +431,9 @@ public class LauncherActivity extends Activity {
                 intent.putExtra(XRayActivity.EXTRA_WORKING_DIR, game.getPath());
                 intent.putExtra(XRayActivity.EXTRA_COMMAND_LINE, args);
                 startActivity(intent);
+                // SDL finishes XRayActivity when native main returns. Do not
+                // leave the preset picker underneath it on the Quest stack.
+                finish();
             });
         });
     }

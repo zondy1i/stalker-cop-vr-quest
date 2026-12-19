@@ -19,6 +19,12 @@ XrAction OpenXRInput::action(const char* name,XrActionType type) {
 OpenXRInput::OpenXRInput(PFN_xrGetInstanceProcAddr get,XrInstance instance,XrSession session,XrSpace reference)
     :get_(get),instance_(instance),session_(session),reference_(reference) {
     try {
+        locateSpace_=proc<PFN_xrLocateSpace>("xrLocateSpace");
+        syncActions_=proc<PFN_xrSyncActions>("xrSyncActions");
+        getActionStatePose_=proc<PFN_xrGetActionStatePose>("xrGetActionStatePose");
+        getActionStateFloat_=proc<PFN_xrGetActionStateFloat>("xrGetActionStateFloat");
+        getActionStateVector2f_=proc<PFN_xrGetActionStateVector2f>("xrGetActionStateVector2f");
+        getActionStateBoolean_=proc<PFN_xrGetActionStateBoolean>("xrGetActionStateBoolean");
         paths_={path("/user/hand/left"),path("/user/hand/right")};
         XrActionSetCreateInfo set{XR_TYPE_ACTION_SET_CREATE_INFO};
         std::strncpy(set.actionSetName,"copvr",sizeof(set.actionSetName)-1);
@@ -95,7 +101,7 @@ OpenXRInput::~OpenXRInput() {
 Pose OpenXRInput::locate(XrSpace space,XrTime time,Vec3* velocity,bool* velocityValid) const {
     XrSpaceVelocity speed{XR_TYPE_SPACE_VELOCITY};
     XrSpaceLocation location{XR_TYPE_SPACE_LOCATION}; location.next=&speed;
-    check(proc<PFN_xrLocateSpace>("xrLocateSpace")(space,reference_,time,&location),"xrLocateSpace");
+    check(locateSpace_(space,reference_,time,&location),"xrLocateSpace");
     // Runtime-inferred poses remain usable outside the optical camera cone.
     // TRACKED is stronger than VALID and must not hide an inferred Touch pose.
     constexpr XrSpaceLocationFlags required=XR_SPACE_LOCATION_POSITION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
@@ -122,13 +128,13 @@ Frame OpenXRInput::sample(XrTime time,bool focused) {
     if(!focused) return result;
     XrActiveActionSet active{actions_,XR_NULL_PATH};
     XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO}; sync.countActiveActionSets=1; sync.activeActionSets=&active;
-    auto status=proc<PFN_xrSyncActions>("xrSyncActions")(session_,&sync);
+    auto status=syncActions_(session_,&sync);
     if(status==XR_SESSION_NOT_FOCUSED) { result.focused=false; return result; }
     check(status,"xrSyncActions");
     result.head=locate(head_,time);
     if(floor_&&result.head.valid) {
         XrSpaceLocation floorPose{XR_TYPE_SPACE_LOCATION};
-        auto status=proc<PFN_xrLocateSpace>("xrLocateSpace")(head_,floor_,time,&floorPose);
+        auto status=locateSpace_(head_,floor_,time,&floorPose);
         const auto orientationFlags=XR_SPACE_LOCATION_ORIENTATION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
         if(XR_SUCCEEDED(status) && (floorPose.locationFlags&orientationFlags)==orientationFlags) {
             const auto& q=floorPose.pose.orientation;
@@ -144,13 +150,13 @@ Frame OpenXRInput::sample(XrTime time,bool focused) {
         XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO}; info.subactionPath=paths_[h];
         auto poseActive=[&](XrAction action) {
             info.action=action; XrActionStatePose state{XR_TYPE_ACTION_STATE_POSE};
-            check(proc<PFN_xrGetActionStatePose>("xrGetActionStatePose")(session_,&info,&state),"pose action"); return state.isActive;
+            check(getActionStatePose_(session_,&info,&state),"pose action"); return state.isActive;
         };
         if(poseActive(grip_)) hand.grip=locate(grips_[h],time,&hand.velocity,&hand.velocityValid);
         if(poseActive(aim_)) hand.aim=locate(aims_[h],time);
         auto scalar=[&](XrAction action) {
             info.action=action; XrActionStateFloat state{XR_TYPE_ACTION_STATE_FLOAT};
-            check(proc<PFN_xrGetActionStateFloat>("xrGetActionStateFloat")(session_,&info,&state),"float action");
+            check(getActionStateFloat_(session_,&info,&state),"float action");
             // An inactive squeeze has no value. A zero here would otherwise
             // turn an unavailable action into an explicit release on a valid pose.
             if(action==squeeze_ && (!state.isActive || !std::isfinite(state.currentState)))
@@ -159,11 +165,11 @@ Frame OpenXRInput::sample(XrTime time,bool focused) {
         };
         hand.squeeze=scalar(squeeze_); hand.trigger=scalar(trigger_);
         info.action=stick_; XrActionStateVector2f stick{XR_TYPE_ACTION_STATE_VECTOR2F};
-        check(proc<PFN_xrGetActionStateVector2f>("xrGetActionStateVector2f")(session_,&info,&stick),"stick action");
+        check(getActionStateVector2f_(session_,&info,&stick),"stick action");
         if(stick.isActive) { hand.stickX=stick.currentState.x; hand.stickY=stick.currentState.y; }
         auto button=[&](XrAction action) {
             info.action=action; XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
-            check(proc<PFN_xrGetActionStateBoolean>("xrGetActionStateBoolean")(session_,&info,&state),"button action");
+            check(getActionStateBoolean_(session_,&info,&state),"button action");
             return state.isActive&&state.currentState;
         };
         hand.buttons=(button(primary_)?1u:0u)|(button(secondary_)?2u:0u)|(button(stickClick_)?4u:0u)|(h==0&&button(menu_)?8u:0u);

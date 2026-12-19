@@ -1,0 +1,42 @@
+<w>
+    <file name="ui\copvr_keyboard">
+        <texture id="copvr_kb_panel" x="8" y="8" width="1280" height="704" />
+        <texture id="copvr_kb_display" x="8" y="724" width="1160" height="80" />
+        <texture id="copvr_kb_key_e" x="8" y="890" width="128" height="124" />
+        <texture id="copvr_kb_key_h" x="812" y="890" width="128" height="124" />
+        <texture id="copvr_kb_key_t" x="946" y="890" width="128" height="124" />
+        <texture id="copvr_kb_key_d" x="1080" y="890" width="128" height="124" />
+        <texture id="copvr_kb_digit_e" x="410" y="890" width="128" height="124" />
+        <texture id="copvr_kb_digit_h" x="812" y="890" width="128" height="124" />
+        <texture id="copvr_kb_digit_t" x="946" y="890" width="128" height="124" />
+        <texture id="copvr_kb_digit_d" x="1080" y="890" width="128" height="124" />
+        <texture id="copvr_kb_language_e" x="276" y="890" width="128" height="124" />
+        <texture id="copvr_kb_language_h" x="812" y="890" width="128" height="124" />
+        <texture id="copvr_kb_language_t" x="946" y="890" width="128" height="124" />
+        <texture id="copvr_kb_language_d" x="1080" y="890" width="128" height="124" />
+        <texture id="copvr_kb_erase_e" x="276" y="890" width="128" height="124" />
+        <texture id="copvr_kb_erase_h" x="812" y="890" width="128" height="124" />
+        <texture id="copvr_kb_erase_t" x="946" y="890" width="128" height="124" />
+        <texture id="copvr_kb_erase_d" x="1080" y="890" width="128" height="124" />
+        <texture id="copvr_kb_space_e" x="1296" y="8" width="232" height="92" />
+        <texture id="copvr_kb_space_h" x="1296" y="608" width="232" height="92" />
+        <texture id="copvr_kb_space_t" x="1296" y="708" width="232" height="92" />
+        <texture id="copvr_kb_space_d" x="1296" y="408" width="232" height="92" />
+        <texture id="copvr_kb_clear_e" x="1296" y="308" width="232" height="92" />
+        <texture id="copvr_kb_clear_h" x="1296" y="608" width="232" height="92" />
+        <texture id="copvr_kb_clear_t" x="1296" y="708" width="232" height="92" />
+        <texture id="copvr_kb_clear_d" x="1296" y="408" width="232" height="92" />
+        <texture id="copvr_kb_cancel_e" x="1296" y="108" width="232" height="92" />
+        <texture id="copvr_kb_cancel_h" x="1296" y="608" width="232" height="92" />
+        <texture id="copvr_kb_cancel_t" x="1296" y="708" width="232" height="92" />
+        <texture id="copvr_kb_cancel_d" x="1296" y="408" width="232" height="92" />
+        <texture id="copvr_kb_done_e" x="1296" y="508" width="232" height="92" />
+        <texture id="copvr_kb_done_h" x="1296" y="608" width="232" height="92" />
+        <texture id="copvr_kb_done_t" x="1296" y="708" width="232" height="92" />
+        <texture id="copvr_kb_done_d" x="1296" y="408" width="232" height="92" />
+        <texture id="copvr_kb_field_e" x="8" y="816" width="496" height="60" />
+        <texture id="copvr_kb_field_h" x="520" y="816" width="496" height="60" />
+        <texture id="copvr_kb_field_t" x="1032" y="816" width="496" height="60" />
+        <texture id="copvr_kb_field_d" x="8" y="816" width="496" height="60" />
+    </file>
+</w>

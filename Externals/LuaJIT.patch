@@ -131,7 +131,7 @@ index 3ed1db1..929dd19 100644
  {
    cTValue *o = index2adr(L, idx);
 diff --git a/src/lj_gc.c b/src/lj_gc.c
-index 5c3e0e8..46e5696 100644
+index 5c3e0e8..fbed0a8 100644
 --- a/src/lj_gc.c
 +++ b/src/lj_gc.c
 @@ -105,6 +105,8 @@ static void gc_mark_start(global_State *g)
@@ -328,7 +328,7 @@ index 5c3e0e8..46e5696 100644
    /* Free everything, except super-fixed objects (the main thread). */
    g->gc.currentwhite = LJ_GC_WHITES | LJ_GC_SFIXED;
    gc_fullsweep(g, &g->gc.root);
-@@ -608,13 +741,84 @@ void lj_gc_freeall(global_State *g)
+@@ -608,13 +741,88 @@ void lj_gc_freeall(global_State *g)
  
  /* -- Collector ----------------------------------------------------------- */
  
@@ -341,8 +341,12 @@ index 5c3e0e8..46e5696 100644
 +#if defined(__ANDROID__) || defined(COPVR_GC_TEST)
 +#if defined(__ANDROID__)
 +extern unsigned xray_lua_gc_onepass(void) __attribute__((weak));
++extern unsigned xray_lua_gc_remark(void) __attribute__((weak));
 +#else
 +extern unsigned xray_lua_gc_onepass(void);
++#if defined(COPVR_GC_REMARK_TEST)
++extern unsigned xray_lua_gc_remark(void);
++#endif
 +#endif
 +static GCRef *gc_select_mark_one(global_State *g, GCRef *p, GCobj *o, size_t *m)
 +{
@@ -414,7 +418,7 @@ index 5c3e0e8..46e5696 100644
  
    setgcrefr(g->gc.gray, g->gc.weak);  /* Empty the list of weak tables. */
    setgcrefnull(g->gc.weak);
-@@ -623,17 +827,31 @@ static void atomic(global_State *g, lua_State *L)
+@@ -623,17 +831,31 @@ static void atomic(global_State *g, lua_State *L)
    gc_traverse_curtrace(g);  /* Traverse current trace. */
    gc_mark_gcroot(g);  /* Mark GC roots (again). */
    gc_propagate_gray(g);  /* Propagate all of the above. */
@@ -449,7 +453,7 @@ index 5c3e0e8..46e5696 100644
  
    lj_buf_shrink(L, &g->tmpbuf);  /* Shrink temp buffer. */
  
-@@ -645,7 +863,7 @@ static void atomic(global_State *g, lua_State *L)
+@@ -645,7 +867,7 @@ static void atomic(global_State *g, lua_State *L)
  }
  
  /* GC state machine. Returns a cost estimate for each step performed. */
@@ -458,15 +462,29 @@ index 5c3e0e8..46e5696 100644
  {
    global_State *g = G(L);
    switch (g->gc.state) {
-@@ -655,12 +873,17 @@ static size_t gc_onestep(lua_State *L)
+@@ -655,12 +877,31 @@ static size_t gc_onestep(lua_State *L)
    case GCSpropagate:
      if (gcref(g->gc.gray) != NULL)
        return propagatemark(g);  /* Propagate one gray object. */
 +    /* Enable the traversal plan only for the timed API. Ordinary/full GC can
 +    ** finish a plan already in progress, or use the unchanged list walk. */
-+    if ((clock_ns || g->gc.udplanstate == 1) &&
-+        g->gc.udplanstate < 2 && !gc_prepare_udplan(L))
-+      return GCSTEPSIZE;
++    if ((clock_ns || g->gc.udplanstate == 1) && g->gc.udplanstate < 2) {
++      if (!gc_prepare_udplan(L)) return GCSTEPSIZE;
++#if defined(__ANDROID__) || defined(COPVR_GC_REMARK_TEST)
++      /* At most once, on completion of the timed userdata snapshot, move
++      ** the accumulated write-barrier work back to the budgeted marker.
++      ** No sweeping or weak/finalizer decisions here. The regular barrier
++      ** still requeues any table dirtied again. Threads always requeue
++      ** themselves. Keep atomic's full root/weak/grayagain pass intact.
++      ** A completed plan (state 2) prevents a loop under constant writes. */
++      if (clock_ns && g->gc.udplanstate == 2 && gcref(g->gc.grayagain) &&
++          xray_lua_gc_remark && xray_lua_gc_remark()) {
++        setgcrefr(g->gc.gray, g->gc.grayagain);
++        setgcrefnull(g->gc.grayagain);
++        return GCSTEPSIZE;
++      }
++#endif
++    }
      g->gc.state = GCSatomic;  /* End of mark phase. */
      return 0;
    case GCSatomic:
@@ -477,7 +495,7 @@ index 5c3e0e8..46e5696 100644
      g->gc.state = GCSsweepstring;  /* Start of sweep phase. */
      g->gc.sweepstr = 0;
      return 0;
-@@ -727,7 +950,7 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
+@@ -727,7 +968,7 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
    if (g->gc.total > g->gc.threshold)
      g->gc.debt += g->gc.total - g->gc.threshold;
    do {
@@ -486,7 +504,7 @@ index 5c3e0e8..46e5696 100644
      if (g->gc.state == GCSpause) {
        g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;
        g->vmstate = ostate;
-@@ -747,6 +970,93 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
+@@ -747,6 +988,93 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
  }
  
  /* Ditto, but fix the stack top first. */
@@ -580,7 +598,7 @@ index 5c3e0e8..46e5696 100644
  void LJ_FASTCALL lj_gc_step_fixtop(lua_State *L)
  {
    if (curr_funcisL(L)) L->top = curr_topL(L);
-@@ -782,12 +1092,12 @@ void lj_gc_fullgc(lua_State *L)
+@@ -782,12 +1110,12 @@ void lj_gc_fullgc(lua_State *L)
      g->gc.sweepstr = 0;
    }
    while (g->gc.state == GCSsweepstring || g->gc.state == GCSsweep)

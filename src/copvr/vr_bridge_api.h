@@ -91,6 +91,12 @@ int copvr_copy_optics(void* texture);
 int copvr_set_watch_quad(int active, const float pos[3], const float right[3], const float up[3], const float normal[3],
     float width, float height, const uint8_t* rgbaPixels, uint32_t texW, uint32_t texH);
 int copvr_watch_upload_rgba(const uint8_t* rgba, uint32_t w, uint32_t h, int dirty);
+#if defined(XR_PLATFORM_ANDROID)
+// Only the renderer's persistent watch canvas can be lent to the GL thread.
+// Check before every write, including a full replacement after validation.
+int copvr_watch_begin_write(void);
+int copvr_watch_upload_static_rgba(const uint8_t* rgba, uint32_t w, uint32_t h, int dirty);
+#endif
 int copvr_set_pda_panel(int active, const float pos[3], const float right[3], const float up[3], const float normal[3],
     float width, float height, float u0, float vTop, float u1, float vBot);
 int copvr_set_pda_passive_quad(int active, const float pos[3], const float right[3], const float up[3], const float normal[3],

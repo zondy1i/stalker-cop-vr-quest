@@ -1,0 +1,7 @@
+<resources>
+    <string name="install_store">Install from library</string>
+    <string name="audio_options">Text &amp; voices</string>
+    <string name="text_language">Game text</string>
+    <string name="voice_language">Voice language</string>
+    <string name="voices_hint">Get more voices from your library. Missing translations fall back to the installed text.</string>
+</resources>

@@ -1,5 +1,9 @@
 #include "stdafx.h"
 #include "Layers/xrRender/BufferUtils.h"
+#if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
+#include "copvr/vertex_array_cache.hpp"
+#include "copvr/gl_submit_api.hpp"
+#endif
 
 #include <FlexibleVertexFormat.h>
 
@@ -227,11 +231,18 @@ struct VertexArrayKeyHash
 };
 
 xr_unordered_map<VertexArrayKey, GLuint, VertexArrayKeyHash> vertexArrays;
+#if defined(XR_PLATFORM_ANDROID)
+copvr::vertexarrays::RecentBindings<VertexArrayKey> recentBindings;
+#endif
 xr_vector<GLuint> streamVertexBuffers;
 
 template <typename Predicate>
 void ForgetVertexArraysIf(Predicate&& shouldForget)
 {
+#if defined(XR_PLATFORM_ANDROID)
+    // Drop the fast path before any name or declaration can be recycled.
+    recentBindings.clear();
+#endif
     for (auto it = vertexArrays.begin(); it != vertexArrays.end();)
     {
         if (shouldForget(it->first))
@@ -247,13 +258,68 @@ void ForgetVertexArraysIf(Predicate&& shouldForget)
 }
 } // namespace
 
+#if defined(XR_PLATFORM_ANDROID)
+extern "C" void copvr_gl_forget_static_arrays()
+{
+    // Producer-only, before the next eye. These numbers belong to the
+    // abandoned namespace and must never be deleted on its replacement.
+    recentBindings.clear();
+    vertexArrays.clear();
+    g_boundVertexArray = 0;
+}
+#endif
+
 GLuint GetVertexArray(SDeclaration* decl, u32 baseVertex)
 {
     const VertexArrayKey key{ decl, decl->bound_vb, decl->bound_ib, decl->bound_stride, baseVertex };
+#if defined(XR_PLATFORM_ANDROID)
+    if (const GLuint hit = recentBindings.lookup(key))
+        return hit;
+#endif
     const auto [it, created] = vertexArrays.try_emplace(key, 0);
     if (!created)
+    {
+#if defined(XR_PLATFORM_ANDROID)
+        recentBindings.remember(key, it->second);
+#endif
         return it->second;
+    }
 
+#if defined(XR_PLATFORM_ANDROID)
+    // This path is used only for the engine's immutable VBO/EBO pairs.
+    // Keep the original stride calculation and the separate base offset.
+    if (key.vb && key.ib && copvr_gl_submit_static_arrays_enabled())
+    {
+        const auto* code = decl->dcl_code.data();
+        const auto base = uint64_t(baseVertex) * key.stride;
+        copvr::glsubmit::StaticArray layout{};
+        layout.vertices = key.vb;
+        layout.elements = key.ib;
+        layout.stride = GetDeclVertexSize(code, 0);
+        layout.baseOffset = unsigned(base);
+        bool supported = base == layout.baseOffset;
+        IterVertexDeclaration(code,
+        [&](GLuint location, GLint size, GLenum type, GLboolean normalized, intptr_t offset, GLuint stream)
+        {
+            if (stream || offset < 0 || layout.count >= 16)
+            {
+                supported = false;
+                return;
+            }
+            layout.attributes[layout.count++] = {location, unsigned(size), type, normalized, unsigned(offset)};
+        });
+        if (supported)
+        {
+            if (const GLuint name = copvr_gl_submit_static_array(&layout))
+            {
+                it->second = name;
+                g_boundVertexArray = name;
+                recentBindings.remember(key, name);
+                return name;
+            }
+        }
+    }
+#endif
     glGenVertexArrays(1, &it->second);
     glBindVertexArray(it->second);
     g_boundVertexArray = it->second;
@@ -265,6 +331,9 @@ GLuint GetVertexArray(SDeclaration* decl, u32 baseVertex)
         CHK_GL(glEnableVertexAttribArray(location));
     });
     SetVertexDeclaration(decl->dcl_code.data(), baseVertex * key.stride);
+#if defined(XR_PLATFORM_ANDROID)
+    recentBindings.remember(key, it->second);
+#endif
     return it->second;
 }
 

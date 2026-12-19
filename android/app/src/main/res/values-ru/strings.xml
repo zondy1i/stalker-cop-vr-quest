@@ -22,7 +22,7 @@
     <string name="off">Выкл</string>
     <string name="warp_target">ASW   %1$d → %2$d Гц</string>
     <string name="files_ready">Файлы игры найдены</string>
-    <string name="missing_root">Скопируй папку игры на Quest</string>
+    <string name="missing_root">Установи из библиотеки или выбери папку</string>
     <string name="missing_file">Нет файла %1$s</string>
     <string name="permission">Разреши доступ для поиска игры</string>
     <string name="guide">Инструкция</string>
@@ -30,10 +30,10 @@
     <string name="play">ИГРАТЬ В VR</string>
     <string name="allow">Дать доступ</string>
     <string name="title_help">Установка в два шага</string>
-    <string name="step1">1   Скопируй папку игры</string>
-    <string name="help1">Подключи Quest к ПК по USB и разреши передачу файлов. Перетащи всю папку установленной игры «Зов Припяти» 1.6.02 в корень внутренней памяти шлема или в Download. Переименовывать её не нужно.</string>
-    <string name="step2">2   Разреши доступ и играй</string>
-    <string name="help2">Разреши доступ к файлам. Если игра найдена, нажми «Играть в VR». Иначе нажми «Выбрать папку» и укажи папку с fsgame.ltx. Все VR-файлы установятся автоматически.</string>
+    <string name="step1">1   Выбери способ установки</string>
+    <string name="help1">Разреши доступ к файлам. Выбери магазин в лаунчере, войди в аккаунт с классической версией игры и укажи язык озвучки. Можно также скопировать на Quest всю папку игры «Зов Припяти» 1.6.02 по USB.</string>
+    <string name="step2">2   Запусти игру в VR</string>
+    <string name="help2">После скачивания лаунчер сам выберет папку. При ручной установке укажи папку с fsgame.ltx. Нажми «Играть в VR». VR-файлы установятся автоматически.</string>
     <string name="path_label">Выбранная папка</string>
     <string name="choose">Выбрать папку</string>
     <string name="reset">Стандартная папка</string>
@@ -47,7 +47,7 @@
     <string name="manual">Ввести путь</string>
     <string name="files_multiple">Выбери копию игры</string>
     <string name="choosing">Выбрать другую папку</string>
-    <string name="lang_hint">Язык игры меняется при наличии перевода. Для озвучки нужен соответствующий языковой архив.</string>
+    <string name="lang_hint">Языки текста и голосов выбираются отдельно в разделе «Текст и озвучка». Для новой озвучки выбери магазин и нажми «Добавить только озвучку».</string>
     <string name="author">Автор VR-порта</string>
     <string name="github">github.com/zondy1i ↗</string>
     <string name="telegram">t.me/zondybtw ↗</string>
