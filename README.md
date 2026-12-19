@@ -32,6 +32,9 @@ Explore the Zone in standalone VR. Check the PDA on your forearm, draw a weapon 
 
 ## Known issues
 
+- **Critical** · [Manual saves](https://github.com/zondy1i/stalker-cop-vr-quest/issues/1) — The virtual keyboard may fail to open when naming a new save, blocking manual saving.
+- **Critical** · [Death screen](https://github.com/zondy1i/stalker-cop-vr-quest/issues/2) — The game asks for Space. A tester couldn’t return to the menu using Quest controllers.
+- **Medium** · [Arm movement](https://github.com/zondy1i/stalker-cop-vr-quest/issues/3) — The virtual elbows bend only when the controllers are very close to the body, making the watch and PDA hard to read.
 - **Dropped magazines.** A tester couldn’t pick up a magazine after dropping it on the ground. They couldn’t find a way to crouch or grab it from a distance.
 - **Water rendering.** With certain rendering settings, water is visible only in the left eye.
 
