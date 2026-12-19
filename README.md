@@ -6,6 +6,7 @@
   <a href="https://github.com/zondy1i/stalker-cop-vr-quest/releases/download/v0.1.0-alpha.2/CoPVR-Quest-Alpha2.apk"><strong>Download APK</strong></a>　·　
   <a href="https://github.com/zondy1i/stalker-cop-vr-quest/releases"><strong>Releases</strong></a>　·　
   <a href="#installation">Installation</a>　·　
+  <a href="#screenshots">Screenshots</a>　·　
   <a href="https://github.com/zondy1i/stalker-cop-vr-quest/issues/new?template=bug-en.yml"><strong>Report a bug</strong></a>　·　
   <a href="https://discord.gg/52fakfHnxc"><strong>Discord</strong></a>　·　
   <a href="BUILDING.md">Build from source</a>　·　
@@ -25,6 +26,9 @@
 **Original Quest VR port by**　[github.com/zondy1i](https://github.com/zondy1i) · [t.me/zondybtw](https://t.me/zondybtw)
 
 Explore the Zone in standalone VR. Check the PDA on your forearm, draw a weapon from your belt and reload it with your own hands. The game runs on your Quest. You can download the game directly from Steam or GOG in the launcher.
+
+> [!TIP]
+> For the best experience on Quest, choose **Balanced**, set the refresh rate to **72 Hz** and turn **ASW on**.
 
 **Alpha 2** is an early test build. Expect frame drops, freezes, visual glitches and occasional crashes. I’ve tested on **Quest 3S**. Reports from other Quest models are especially helpful.
 
@@ -58,23 +62,24 @@ You need the **[Alpha 2 APK](https://github.com/zondy1i/stalker-cop-vr-quest/rel
 
 4. Select **Play in VR**. The launcher installs the VR files automatically.
 
-<details>
-<summary><strong>See a gameplay screenshot</strong></summary>
-
-<p align="center">
-  <img src="media/quest-gameplay.jpg" width="540" alt="First-person view of the road through the Zone with the wristwatch and PDA visible">
-  <br><em>On-headset capture from a development build.</em>
-</p>
-</details>
-
 ## First session
 
 | Where | What to try |
 | --- | --- |
-| **Launcher** | Start with **Balanced**, **72 Hz** and **ASW on**. Switch to **Performance** if the game struggles in open areas. |
+| **Launcher** | If the frame rate drops in open areas, switch from **Balanced** to **Performance**. |
 | **Turning** | Choose **Snap 30°** or **Smooth**. Try snap turning first if smooth rotation feels uncomfortable. |
 | **In the game → Options → Game** | Try left-handed controls, mirror your pouches or weapons, and choose whether items return to their slots automatically. |
 | **Language** | Use **Text & voices** to choose game text and an installed voice language separately. To download another language, select your store and choose **Add a voice pack only**. |
+
+## Screenshots
+
+<p align="center">
+  <a href="media/quest-rifle.jpg"><img src="media/quest-rifle.jpg" width="49%" alt="Holding a rifle with both hands among the pines"></a>
+  <a href="media/quest-zone.jpg"><img src="media/quest-zone.jpg" width="49%" alt="An abandoned building with cranes on the horizon"></a>
+  <br>
+  <a href="media/quest-watch.jpg"><img src="media/quest-watch.jpg" width="49%" alt="Checking the digital watch on the left wrist"></a>
+  <a href="media/quest-sights.jpg"><img src="media/quest-sights.jpg" width="49%" alt="Aiming down iron sights on a forest road"></a>
+</p>
 
 ## Testing and bug reports
 

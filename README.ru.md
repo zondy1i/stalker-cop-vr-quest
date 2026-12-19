@@ -6,6 +6,7 @@
   <a href="https://github.com/zondy1i/stalker-cop-vr-quest/releases/download/v0.1.0-alpha.2/CoPVR-Quest-Alpha2.apk"><strong>Скачать APK</strong></a>　·　
   <a href="https://github.com/zondy1i/stalker-cop-vr-quest/releases"><strong>Релизы</strong></a>　·　
   <a href="#установка">Установка</a>　·　
+  <a href="#скриншоты">Скриншоты</a>　·　
   <a href="https://github.com/zondy1i/stalker-cop-vr-quest/issues/new?template=bug-ru.yml"><strong>Сообщить об ошибке</strong></a>　·　
   <a href="https://discord.gg/52fakfHnxc"><strong>Discord</strong></a>　·　
   <a href="BUILDING.md">Сборка</a>　·　
@@ -25,6 +26,9 @@
 **Автор VR-порта для Quest**　[github.com/zondy1i](https://github.com/zondy1i) · [t.me/zondybtw](https://t.me/zondybtw)
 
 В Зоне можно сверяться с КПК на предплечье, доставать оружие с пояса и перезаряжать его вручную. Игра работает прямо на Quest. Скачать игру из Steam или GOG можно прямо в лаунчере.
+
+> [!TIP]
+> Лучшие настройки для игры на Quest — пресет **«Баланс»**, **72 Гц** и **ASW включён**.
 
 **Альфа 2** — ранняя тестовая сборка. Возможны просадки FPS, зависания, графические артефакты и вылеты. Я тестировал игру на **Quest 3S**. Особенно полезны будут отзывы с других моделей Quest.
 
@@ -58,23 +62,24 @@
 
 4. Нажмите **«Играть в VR»**. Лаунчер сам установит VR-файлы.
 
-<details>
-<summary><strong>Скриншот из игры</strong></summary>
-
-<p align="center">
-  <img src="media/quest-gameplay.jpg" width="540" alt="Дорога в Зоне, часы и КПК на руках персонажа">
-  <br><em>Снимок со шлема во время разработки.</em>
-</p>
-</details>
-
 ## Первый запуск
 
 | Где искать | Что попробовать |
 | --- | --- |
-| **Лаунчер** | Начните с пресета **Баланс**, частоты **72 Гц** и включённого **ASW**. Если на улице падает FPS, попробуйте **Плавность**. |
+| **Лаунчер** | Если на открытых участках падает FPS, выберите пресет **«Плавность»**. |
 | **Поворот** | Доступны **Шаг 30°** и **Плавный**. Если от плавного поворота укачивает, попробуйте поворот шагами. |
 | **В самой игре → Настройки → Игра** | Можно включить управление для левшей, зеркально расположить подсумки и оружие, настроить автовозврат предметов. |
 | **Язык** | В разделе «Текст и озвучка» выберите язык текста и одну из установленных озвучек. Чтобы скачать ещё одну, выберите магазин и нажмите «Добавить только озвучку». |
+
+## Скриншоты
+
+<p align="center">
+  <a href="media/quest-rifle.jpg"><img src="media/quest-rifle.jpg" width="49%" alt="Автомат в руках на фоне сосен"></a>
+  <a href="media/quest-zone.jpg"><img src="media/quest-zone.jpg" width="49%" alt="Заброшенная постройка и краны на горизонте"></a>
+  <br>
+  <a href="media/quest-watch.jpg"><img src="media/quest-watch.jpg" width="49%" alt="Электронные часы на запястье сталкера"></a>
+  <a href="media/quest-sights.jpg"><img src="media/quest-sights.jpg" width="49%" alt="Вид через прицел автомата на лесной дороге"></a>
+</p>
 
 ## Тестирование и баги
 
