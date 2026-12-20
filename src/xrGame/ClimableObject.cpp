@@ -110,7 +110,8 @@ bool CClimableObject::net_Spawn(CSE_Abstract* DC)
         m_axis.invert();
         m_side.invert();
     }
-    if (ret && strstr(Core.Params, "-copvr") && copvr::ladder::manual(m_axis.y / m_axis.magnitude()))
+    if (ret && strstr(Core.Params, "-copvr") &&
+        copvr::ladder::manual(m_axis.y / m_axis.magnitude(), m_side.y / m_side.magnitude()))
         vrLadders().push_back(this);
     //	shedule_unregister();
     processing_deactivate();
@@ -349,9 +350,10 @@ void CClimableObject::ObjectContactCallback(
     VERIFY(this_object);
     if (ch->CastActorCharacter() && IsGameTypeSingle() && strstr(Core.Params, "-copvr"))
     {
-        Fvector axis;
+        Fvector axis, side;
         this_object->DDAxis(axis);
-        if (copvr::ladder::manual(axis.y))
+        this_object->DDSide(side);
+        if (copvr::ladder::manual(axis.y, side.y))
         {
             // Keep the front stop even when very close. The stock BeforeLadder
             // threshold assumes the full character radius and would let us through.

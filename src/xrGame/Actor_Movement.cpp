@@ -19,6 +19,7 @@
 #include "player_hud.h"
 #include "copvr/game_vr_controls.hpp"
 #include "copvr/game_vr_posture.hpp"
+#include "copvr/navigation_gate.hpp"
 
 #ifdef DEBUG
 #include "PHDebug.h"
@@ -261,11 +262,13 @@ void CActor::g_cl_CheckControls(u32 mstate_wf, Fvector& vControlAccel, float& Ju
             }
         }
 
-        if ((mstate_wf & mcSprint) && !CanSprint())
-            mstate_wf &= ~mcSprint;
-
         mstate_real &= (~move);
         mstate_real |= (mstate_wf & move);
+
+        // CanSprint checks the strafe bits. Use this tick's direction so
+        // the first forward step after a strafe gets full sprint speed.
+        if ((mstate_wf & mcSprint) && !CanSprint())
+            mstate_wf &= ~mcSprint;
 
         if (mstate_wf & mcSprint)
             mstate_real |= mcSprint;
@@ -378,28 +381,17 @@ void CActor::g_cl_CheckControls(u32 mstate_wf, Fvector& vControlAccel, float& Ju
     Fmatrix mOrient;
     if (strstr(Core.Params, "-copvr") && this == Level().CurrentControlEntity() && !(mstate_real & mcClimb))
     {
-        // Use clean analog left-stick axis direction (prevents accidental 45-deg sideways drift
-        // when thumb is slightly off-center while pulling straight back or pushing straight forward!)
-        CopVrNavigation nav{}; nav.abi = COPVR_NAV_ABI;
-#if defined(XR_PLATFORM_ANDROID)
-        const bool hasNav = copvr_get_navigation(&nav) > 0 && nav.active;
-#else
-        const bool hasNav = false;
-#endif
+        // Use the same filtered sample as the digital movement commands.
         float accelMag = _sqrt(vControlAccel.x * vControlAccel.x + vControlAccel.z * vControlAccel.z);
         float localX = vControlAccel.x;
         float localZ = vControlAccel.z;
-        if (hasNav && accelMag > EPS)
+        if (accelMag > EPS)
         {
-            float sx = _abs(nav.moveX) > 0.22f ? nav.moveX : 0.f;
-            float sy = _abs(nav.moveY) > 0.22f ? nav.moveY : 0.f;
-            // Soft cardinal snap: if pulling strongly forward/back, suppress tiny incidental sideways lean
-            if (_abs(sy) > 0.55f && _abs(sx) < 0.38f) sx = 0.f;
-            if (_abs(sx) > 0.55f && _abs(sy) < 0.38f) sy = 0.f;
+            const float sx = m_copvrMoveX, sy = m_copvrMoveY;
             float sm = _sqrt(sx * sx + sy * sy);
             if (sm > 0.01f)
             {
-                float inv = (accelMag * _min(sm, 1.f)) / sm;
+                const float inv = accelMag * copvr::movementFraction(sm, (mstate_real & mcSprint) != 0) / sm;
                 localX = sx * inv;
                 localZ = sy * inv;
             }

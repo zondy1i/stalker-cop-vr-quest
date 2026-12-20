@@ -14,7 +14,7 @@ The repository contains the Quest port as editable source files over [CWR-Ports/
 | Native dependency changes | `Externals/`, `cmake/`, `scripts/` |
 | Regression tests | `tests/` |
 
-The repository excludes the original game data, packaged VR assets, private signing keys and profiling data. For a playable build you need the [Alpha 2 APK](https://github.com/zondy1i/stalker-cop-vr-quest/releases/download/v0.1.0-alpha.2/CoPVR-Quest-Alpha2.apk) for its VR overlay and your own copy of Call of Pripyat 1.6.02 on the headset. You can compile the native library without the APK.
+The repository excludes the original game data, packaged VR assets, private signing keys and profiling data. For a playable build you need the [Alpha 3 APK](https://github.com/zondy1i/stalker-cop-vr-quest/releases/download/v0.1.0-alpha.3/CoPVR-Quest-Alpha3.apk) for its VR overlay and your own copy of Call of Pripyat 1.6.02 on the headset. You can compile the native library without the APK.
 
 ## Tools
 
@@ -33,7 +33,7 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 $env:ANDROID_NDK_HOME = "$env:ANDROID_HOME\ndk\26.1.10909125"
 Get-Command cl.exe, cmake.exe, ninja.exe, java.exe, javac.exe, git.exe, python.exe
 
-python tools/prepare.py --apk "$HOME\Downloads\CoPVR-Quest-Alpha2.apk"
+python tools/prepare.py --apk "$HOME\Downloads\CoPVR-Quest-Alpha3.apk"
 .\.work\engine\scripts\build_android_deps.ps1
 python tools/import-openxr.py
 .\tools\build-quest.ps1 -Jobs 8

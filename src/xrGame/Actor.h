@@ -796,6 +796,7 @@ private:
     bool m_disabled_hitmarks;
     bool m_inventory_disabled;
     copvr::TriggerGate m_copvrTrigger;
+    float m_copvrMoveX=0.f, m_copvrMoveY=0.f;
     CWeapon* m_copvrWeapon{};
     Fbox m_copvrStandingBox{};
     bool m_copvrStandingBoxValid=false;

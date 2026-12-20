@@ -60,5 +60,5 @@
  <text x="50" y="247" font-size="45" textLength="616" lengthAdjust="spacingAndGlyphs" letter-spacing="5" fill="#f3f0e2">CALL OF PRIPYAT<tspan dx="22" fill="#f4b65d">VR</tspan></text>
 </g>
 <path stroke="#677062" stroke-width="1" d="M52 281H655"/>
-<text font-family="monospace" x="53" y="323" font-size="21" letter-spacing="4" fill="#c4ccbb">OPENXR   /   ALPHA 02</text>
+<text font-family="monospace" x="53" y="323" font-size="21" letter-spacing="4" fill="#c4ccbb">OPENXR   /   ALPHA 03</text>
 </svg>

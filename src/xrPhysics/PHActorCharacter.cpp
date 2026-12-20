@@ -35,9 +35,10 @@ void CPHActorCharacter::SetElevator(IClimableObject* climable)
     // Only the local VR player replaces the stock automatic ladder motor.
     if (b_single_game && climable && strstr(Core.Params, "-copvr"))
     {
-        Fvector direction;
+        Fvector direction, side;
         climable->DDAxis(direction);
-        if (copvr::ladder::manual(direction.y))
+        climable->DDSide(side);
+        if (copvr::ladder::manual(direction.y, side.y))
             return;
     }
     inherited::SetElevator(climable);

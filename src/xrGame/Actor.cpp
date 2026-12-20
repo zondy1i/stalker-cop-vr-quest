@@ -1217,7 +1217,7 @@ void CActor::UpdateCL()
         // Run grenade/bolt tool logic BEFORE world-loot & chest-belt so offhand grenade pin pulling
         // reserves the offhand and never gets stolen by remote-loot or chest pouches!
         copvr_game::updateTrackedTools(*this,controls,camera,allowed);
-        copvr_game::updateClimb(*this, *character_physics_support()->movement(), controls, camera, allowed);
+        copvr_game::updateClimb(*this, *character_physics_support()->movement(), controls, camera, allowed, interrupted);
         const bool wasOccupied[]={copvr_game::occupiedHands()[0],copvr_game::occupiedHands()[1]};
         { copvr::GameCpuSpan cpuWorld("detail.actor.vr_world_items",Device.dwFrame,true);
           copvr_game::updateWorldItems(*this,controls,camera,allowed,inventory().ActiveItem()!=nullptr,secondary,interrupted); }
@@ -1303,17 +1303,32 @@ void CActor::UpdateCL()
         CopVrNavigation nav{};
         auto* topUI=CurrentGameUI()?CurrentGameUI()->TopInputReceiver():nullptr;
         const bool pdaOnly=topUI&&!topUI->StopAnyMove();
-        bool allowed=!copvr_game::climb().active(*this)&&copvr_game::navigation(nav)&&g_Alive()&&
+        const bool gameplay=!copvr_game::climb().active(*this)&&g_Alive()&&
             Level().CurrentControlEntity()==this&&Level().CurrentViewEntity()==this&&
             !Device.Paused()&&!m_holder&&!IsTalking()&&CurrentGameUI()&&
             (!topUI||pdaOnly)&&!load_screen_renderer.IsActive()&&
             !MainMenu()->IsActive();
-        auto input=gate.update(allowed,nav);
+        const bool allowed=gameplay && copvr_game::navigation(nav);
+        const bool wasSprintEnabled=gate.sprintEnabled();
+        const auto input=gate.update(allowed,nav,!topUI);
+        if(wasSprintEnabled!=gate.sprintEnabled()) {
+            copvr_game::pulse(copvr::offHand(),gate.sprintEnabled()?.45f:.2f,35);
+            Msg("* CoPVR: sprint toggle=%d",int(gate.sprintEnabled()));
+        }
+        m_copvrMoveX=input.x;
+        m_copvrMoveY=input.y;
         mstate_wishful&=~previousMovement; previousMovement=0;
         const int actions[]={kFWD,kBACK,kL_STRAFE,kR_STRAFE};
-        const bool moving[]={input.y>0,input.y<0,input.x<0,input.x>0};
+        const bool steering=input.requestSprint;
+        const bool moving[]={input.y>0,input.y<0,!steering&&input.x<0,!steering&&input.x>0};
         const u32 flags[]={mcFwd,mcBack,mcLStrafe,mcRStrafe};
         for(int i=0;i<4;++i) if(moving[i]) { IR_OnKeyboardHold(actions[i]); previousMovement|=flags[i]; }
+        // Request sprint again after stops, strafing, hits and temporary
+        // restrictions. The engine still checks stamina, inventory and aim.
+        if(input.requestSprint && (mstate_wishful&mcFwd) && !copvr_game::physicalCrouched())
+            mstate_wishful|=mcSprint;
+        else
+            mstate_wishful&=~mcSprint;
         if(!topUI) {
             // Jump moved to dominant Stick Up (COPVR_RELOAD) so Button A (COPVR_A) is freed as a dedicated
             // real-life thumb latch for break-action shotguns (BM-16 / TOZ-34) and internal weapon mechanisms!
@@ -1356,10 +1371,9 @@ void CActor::UpdateCL()
                     }
                 }
             }
-            if((input.pressed&COPVR_LSTICK)&&!copvr_game::physicalCrouched())IR_OnKeyboardPress(kSPRINT_TOGGLE);
             if(input.pressed&COPVR_RSTICK) IR_OnKeyboardPress(kCROUCH_TOGGLE);
         }
-        if(!allowed) { mstate_wishful&=~mcSprint; m_bPickupMode=false; }
+        if(!allowed) m_bPickupMode=false;
         if(strstr(Core.Params,"-copvr_smooth_turn")) {
             if(_abs(input.turnX)>0.f) {
                 const float dt=_min(.05f,Device.fTimeDelta);

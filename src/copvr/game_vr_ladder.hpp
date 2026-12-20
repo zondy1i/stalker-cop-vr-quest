@@ -10,7 +10,7 @@ struct Climb
     CClimableObject* ladder = nullptr;
     copvr::ladder::Pull pull;
     Fvector feet{}, bottom{}, top{}, forward{}, side{}, start{}, landing{};
-    float lateral = 0.f, initialY = 0.f, exitTime = -1.f, retry = 0.f;
+    float initialY = 0.f, exitTime = -1.f, exitDuration = 1.f, lip = 0.f, retry = 0.f;
     bool active(CActor& actor) const { return ladder && owner == &actor; }
 };
 
@@ -35,9 +35,36 @@ inline bool climbFloor(CActor& actor, Fvector& p)
 {
     collide::rq_result hit;
     p.y += .55f;
-    if (!Level().ObjectSpace.RayPick(p, Fvector().set(0,-1,0), 1.65f, collide::rqtStatic, hit, &actor))
+    if (!Level().ObjectSpace.RayPick(p, Fvector().set(0,-1,0), 2.25f, collide::rqtStatic, hit, &actor))
         return false;
     p.y -= hit.range;
+    return true;
+}
+
+inline bool climbPath(CActor& actor, const Climb& c, const Fvector& goal, float height, float lip)
+{
+    Fvector path;
+    path.sub(goal,c.feet);
+    path.y = 0.f;
+    path.normalize_safe();
+    Fvector side;
+    side.set(path.z,0.f,-path.x);
+    for (float offset : {0.f, -.2f, .2f})
+    {
+        Fvector from = c.feet, to = goal;
+        from.mad(side,offset);
+        to.mad(side,offset);
+        from.y += height;
+        to.y += .06f;
+        Fvector above = from, head = to;
+        above.y = head.y = goal.y + height + lip;
+        if (!climbClear(actor,from,above) || !climbClear(actor,to,head)) return false;
+        for (float h : {.07f, .58f, 1.13f, height})
+        {
+            from.y = to.y = goal.y + lip + h;
+            if (!climbClear(actor,from,to)) return false;
+        }
+    }
     return true;
 }
 
@@ -45,89 +72,96 @@ inline bool climbLanding(CActor& actor, Climb& c, float height)
 {
     // A real deck may start several decimetres behind the ladder marker.
     // Require support on both sides and clearance through the whole exit.
-    for (float distance : {.58f, .8f, 1.02f})
+    // Try straight exits first, then offset decks and side catwalks.
+    auto tryExit = [&](float depth, float lateral)
     {
         Fvector goal = c.top;
-        goal.mad(c.forward, distance);
-        goal.mad(c.side, c.lateral);
-        if (!climbFloor(actor, goal) || goal.y < c.feet.y - .15f) continue;
-        bool clear = true;
-        for (float offset : {0.f, -.22f, .22f})
+        goal.mad(c.forward, depth);
+        goal.mad(c.side, lateral);
+        if (!climbFloor(actor, goal) || goal.y <= c.initialY + .15f ||
+            !copvr::ladder::landingHeight(goal.y - c.feet.y)) return false;
+        Fvector horizontal;
+        horizontal.sub(goal,c.feet);
+        horizontal.y = 0.f;
+        const float distance = horizontal.magnitude();
+        if (distance < .1f || distance > 1.85f) return false;
+        for (float offset : {0.f, -.18f, .18f})
         {
             Fvector foot = goal;
             foot.mad(c.side, offset);
-            Fvector probe = foot;
-            probe.mad(c.forward, offset == 0.f ? .22f : -.22f);
-            if (!climbFloor(actor, probe) || _abs(probe.y - goal.y) > .14f)
+            for (float edge : {-.18f, .18f})
             {
-                clear = false;
-                break;
+                Fvector probe = foot;
+                probe.mad(c.forward, edge);
+                if (!climbFloor(actor, probe) || _abs(probe.y - goal.y) > .14f) return false;
             }
-            Fvector head = foot;
-            head.y += height;
-            foot.y += .06f;
-            Fvector from = c.feet;
-            from.mad(c.side, offset);
-            from.y += height;
-            Fvector above = from;
-            above.y = head.y;
-            if (!climbClear(actor, foot, head) || !climbClear(actor, from, above))
-                clear = false;
-            for (float h : {.07f, .58f, 1.13f, height})
-            {
-                from.y = head.y = goal.y + h;
-                if (!climbClear(actor, from, head)) clear = false;
-            }
-            if (!clear) break;
         }
-        if (!clear) continue;
+        c.lip = 0.f;
+        if (!climbPath(actor,c,goal,height,0.f))
+        {
+            // A low coaming can be higher than the platform behind it.
+            if (goal.y - c.feet.y > .97f || !climbPath(actor,c,goal,height,.3f)) return false;
+            c.lip = .3f;
+        }
         c.landing = goal;
         c.landing.y += .035f;
         c.start = c.feet;
+        c.exitDuration = copvr::ladder::duration(c.landing.y - c.start.y + c.lip, distance);
         c.exitTime = 0.f;
         return true;
-    }
+    };
+    for (float lateral : {0.f, -.1f, .1f, -.35f, .35f})
+        for (float depth : {.58f, .4f, .76f, .94f, 1.06f})
+            if (tryExit(depth,lateral)) return true;
+    for (float offset : {.64f, .88f, 1.12f})
+        for (float depth : {-.24f, -.48f, -.72f})
+            if (tryExit(depth,offset) || tryExit(depth,-offset)) return true;
     return false;
-}
-
-inline bool skadovskDeck(const Fvector& low, const Fvector& high)
-{
-    // Match world anchors rather than the transient object ID in a save.
-    return low.distance_to_sqr(Fvector().set(101.742f, -1.339f, 183.431f)) < .01f &&
-        high.distance_to_sqr(Fvector().set(101.742f, 1.361f, 183.431f)) < .01f;
 }
 
 inline bool grabLadder(CActor& actor, Climb& c, const Fvector& palm)
 {
-    float closest = .30f;
+    float closest = .33f;
     CClimableObject* found = nullptr;
+    Fvector bottom{}, top{};
     const auto& feet = actor.Position();
     for (auto* ladder : CClimableObject::vrLadders())
     {
         if (c.ladder && c.ladder != ladder) continue;
-        Fvector low, high, normal, side, reach, body;
-        ladder->LowerPoint(low);
-        ladder->UpperPoint(high);
-        if (palm.y < low.y - .15f || palm.y > high.y + .32f || feet.y >= high.y) continue;
+        Fvector up, normal, side, reach, body, low;
+        float half = ladder->DDAxis(up);
+        float width = ladder->DDSide(side);
+        if (_abs(side.y) > _abs(up.y))
+        {
+            std::swap(up,side);
+            std::swap(half,width);
+        }
+        if (up.y < 0.f) up.invert();
         ladder->DDNorm(normal);
-        const float width = ladder->DDSide(side);
+        low.add(ladder->Position(),ladder->Norm());
+        low.mad(up,-half);
         reach.sub(palm, low);
         body.sub(feet, low);
         const float signedDepth = normal.dotproduct(reach);
-        if (skadovskDeck(low, high) &&
-            !copvr::ladder::deckRung(reach.y, side.dotproduct(reach), signedDepth))
-            continue;
         const float depth = _abs(signedDepth);
-        const float gap = normal.dotproduct(body);
-        if (depth >= closest || gap < .04f || gap > 1.15f ||
-            _abs(side.dotproduct(reach)) > width + .09f || _abs(side.dotproduct(body)) > width + .25f)
+        float lateral = side.dotproduct(body);
+        if (depth >= closest || !copvr::ladder::reachable(up.dotproduct(reach),2.f*half,
+                side.dotproduct(reach),width,signedDepth,normal.dotproduct(body),lateral))
             continue;
+        const float limit = _max(0.f,width-.12f);
+        clamp(lateral,-limit,limit);
+        low.mad(side,lateral);
+        Fvector high = low;
+        high.mad(up,2.f*half);
+        if (!c.ladder && feet.y >= high.y) continue;
         Fvector chest = feet, nearPalm = palm;
         chest.y += 1.2f;
-        nearPalm.mad(normal, .12f);
+        nearPalm.mad(normal, .08f - signedDepth);
         if (!climbClear(actor, chest, nearPalm)) continue;
         found = ladder;
         closest = depth;
+        bottom = low;
+        top = high;
     }
     if (!found) return false;
     if (!c.ladder)
@@ -136,17 +170,13 @@ inline bool grabLadder(CActor& actor, Climb& c, const Fvector& palm)
         c.ladder = found;
         c.feet = feet;
         c.initialY = feet.y;
-        found->LowerPoint(c.bottom);
-        found->UpperPoint(c.top);
+        c.bottom = bottom;
+        c.top = top;
         found->DDNorm(c.forward);
         c.forward.y = 0.f;
         c.forward.normalize_safe();
         c.forward.invert();
         c.side.set(c.forward.z, 0.f, -c.forward.x);
-        Fvector delta;
-        delta.sub(feet, c.bottom);
-        c.lateral = c.side.dotproduct(delta);
-        clamp(c.lateral, -.16f, .16f);
         Msg("* CoPVR: ladder grip id=%u", unsigned(found->ID()));
     }
     return true;
@@ -175,11 +205,11 @@ inline void endClimb(CActor& actor, CPHMovementControl& movement)
 }
 
 inline void updateClimb(CActor& actor, CPHMovementControl& movement, const CopVrControls& controls,
-    const Fmatrix& camera, bool allowed)
+    const Fmatrix& camera, bool allowed, bool interrupted)
 {
     auto& c = climb();
     const auto& ladders = CClimableObject::vrLadders();
-    if (!allowed || !movement.CharacterExist() || (c.ladder && (!c.active(actor) ||
+    if ((!allowed && !(interrupted && c.ladder)) || !movement.CharacterExist() || (c.ladder && (!c.active(actor) ||
         c.feet.distance_to_sqr(actor.Position()) > .64f ||
         std::find(ladders.begin(), ladders.end(), c.ladder) == ladders.end())))
     {
@@ -191,10 +221,11 @@ inline void updateClimb(CActor& actor, CPHMovementControl& movement, const CopVr
     for (int i = 0; i < 2; ++i)
     {
         const auto& input = controls.hands[i];
-        const bool available = input.valid && !occupiedHands()[i] && !claimedHands()[i] &&
+        const bool available = !occupiedHands()[i] && !claimedHands()[i] &&
             !nativeHeldHands()[i] && !extraHand(i) && !(i == secondaryHand() && supportGrip().active());
         y[i] = input.gripPosition[1];
-        if (c.pull.hands[i].press(available && _valid(y[i]), input.squeeze) && c.exitTime < 0.f)
+        const bool tracked = allowed && input.valid && _valid(y[i]) && _valid(input.squeeze);
+        if (c.pull.hands[i].sample(available,tracked,input.squeeze,y[i],dt) && c.exitTime < 0.f)
         {
             Fmatrix aim;
             Fvector wrist;
@@ -211,9 +242,10 @@ inline void updateClimb(CActor& actor, CPHMovementControl& movement, const CopVr
     if (c.exitTime >= 0.f)
     {
         c.exitTime += dt;
-        const float t = c.exitTime / .94f;
+        const float t = c.exitTime / c.exitDuration;
         c.feet.lerp(c.start, c.landing, copvr::ladder::across(t));
-        c.feet.y = c.start.y + (c.landing.y - c.start.y) * copvr::ladder::lift(t);
+        c.feet.y = c.start.y + (c.landing.y - c.start.y) * copvr::ladder::lift(t) +
+            c.lip * copvr::ladder::overLip(t);
         applyClimb(actor, movement);
         if (t >= 1.f)
         {
@@ -226,8 +258,7 @@ inline void updateClimb(CActor& actor, CPHMovementControl& movement, const CopVr
     float rise;
     if (!c.pull.step(dt, y, rise))
     {
-        // Release immediately. Keep the sampled open grips armed so a
-        // new squeeze on the very next frame is a valid catch.
+        // Keep open grips armed so a new squeeze can catch the next frame.
         const auto released = c.pull;
         endClimb(actor, movement);
         c.pull = released;
@@ -250,12 +281,10 @@ inline void updateClimb(CActor& actor, CPHMovementControl& movement, const CopVr
     applyClimb(actor, movement);
 
     c.retry -= dt;
-    // Allow finishing from the real top rung, 31 cm below the deck.
-    const float exitReach = skadovskDeck(c.bottom, c.top) ? 1.19f : .88f;
-    if (rise > 0.f && c.feet.y > c.initialY + .08f && c.top.y - c.feet.y < exitReach && c.retry <= 0.f)
+    if (c.retry <= 0.f && copvr::ladder::canFinish(rise,c.feet.y-c.initialY,c.top.y-c.feet.y))
     {
         c.retry = .16f;
-        climbLanding(actor, c, height);
+        if (climbLanding(actor, c, height)) pulse(c.pull.driver,.22f,45);
     }
 }
 }

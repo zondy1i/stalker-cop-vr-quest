@@ -164,9 +164,22 @@ void CBackend::LeaveCachedFBO()
     CHK_GL(glDrawBuffers(3, buffers));
 }
 
+// Only the producer's per-eye forward target selection requests a forced bind.
+thread_local bool copvrRebindForward{};
 void CBackend::set_targets(GLuint rt0, GLuint rt1, GLuint rt2, GLuint zb)
 {
     const GLuint rt[3] = {rt0, rt1, rt2};
+    const bool reset = copvrRebindForward;
+    if (reset)
+    {
+        // Forget the GLES state shadow, without clearing the scene or changing
+        // material-specific depth/blend rules. The next Apply reissues them.
+        stencil_enable = stencil_func = stencil_ref = stencil_mask = stencil_writemask = u32(-1);
+        stencil_fail = stencil_pass = stencil_zfail = u32(-1);
+        colorwrite_mask = cull_mode = z_enable = z_func = depth_write_mask = u32(-1);
+        blend_enable = blend_src = blend_dst = blend_src_alpha = blend_dst_alpha = u32(-1);
+        blend_op = blend_op_alpha = u32(-1);
+    }
 
     // Hot path: the combination is pooled (hit) or known-bad (negative entry).
     CachedFBO* cached = nullptr;
@@ -182,7 +195,7 @@ void CBackend::set_targets(GLuint rt0, GLuint rt1, GLuint rt2, GLuint zb)
 
     if (cached && cached->fb)
     {
-        if (pFB != cached->fb || pCachedFBO != cached->fb)
+        if (reset || pFB != cached->fb || pCachedFBO != cached->fb)
         {
             ++g_statHits;
             CHK_GL(glBindFramebuffer(GL_FRAMEBUFFER, cached->fb));
@@ -228,6 +241,13 @@ void CBackend::set_targets(GLuint rt0, GLuint rt1, GLuint rt2, GLuint zb)
     // as before this cache existed.
     if (pCachedFBO)
         LeaveCachedFBO();
+    if (reset)
+    {
+        // Shared fallback may also be out of sync. Reattach without clearing.
+        CHK_GL(glBindFramebuffer(GL_FRAMEBUFFER, HW.pFB));
+        pFB = HW.pFB;
+        pRT[0] = pRT[1] = pRT[2] = pZB = GLuint(-1);
+    }
     set_FB(HW.pFB);
     set_RT(rt0, 0);
     set_RT(rt1, 1);

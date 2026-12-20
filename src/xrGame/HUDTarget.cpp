@@ -4,6 +4,7 @@
 #include "ActorEffector.h"
 #include "copvr/vr_bridge_api.h"
 #include "copvr/game_vr_interaction.hpp"
+#include "copvr/door_aim.hpp"
 #include "xrMaterialSystem/GameMtlLib.h"
 
 #include "xrEngine/Environment.h"
@@ -192,6 +193,58 @@ bool pickBody(IGameObject* object,const Fvector& origin,const Fvector& dir,
     return true;
 }
 
+InteractionPrompt nearbyDoor(CActor& actor, const xr_vector<u16>& doors, collide::rq_result& hit,
+    int side, const Fvector& origin, const Fvector& dir)
+{
+    using namespace copvr::hint;
+    // A direct hit on loot or another dynamic object belongs to that object.
+    if (hit.O && hit.range < reach) return {};
+    float best = reach;
+    collide::rq_result selected{};
+    for (const auto id : doors)
+    {
+        auto* obj = smart_cast<CGameObject*>(Level().Objects.net_Find(id));
+        if (!obj || promptIcon(obj) != Icon::Door || !doorAction(obj->tip_text())) continue;
+        auto probe = [&](const Fvector& point) {
+            Fvector ray;
+            ray.sub(point, origin);
+            const float distance = ray.magnitude();
+            if (!(distance > .01f)) return;
+            ray.div(distance);
+            const float cosine = ray.dotproduct(dir);
+            if (!(cosine > .94f)) return;
+            // Never fabricate a hit from a bounding box. The first surface
+            // on the corrected ray must be the same door, within use range.
+            collide::rq_result actual{};
+            if (Level().ObjectSpace.RayPick(origin, ray, reach, collide::rqtBoth, actual, &actor) &&
+                actual.O == obj && doorScore(cosine, actual.range, hit.range, reach, best))
+                selected = actual;
+        };
+        auto* skeleton = obj->Visual() ? obj->Visual()->dcast_PKinematics() : nullptr;
+        if (skeleton)
+        {
+            skeleton->CalculateBones();
+            for (u16 bone = 0; bone < skeleton->LL_BoneCount(); ++bone)
+            {
+                if (!skeleton->LL_GetBoneVisible(bone)) continue;
+                const auto& local = skeleton->LL_GetBox(bone);
+                const auto& half = local.m_halfsize;
+                if (!_valid(local) || half.x < 0 || half.y < 0 || half.z < 0 ||
+                    half.square_magnitude() < .000001f) continue;
+                Fmatrix world;
+                world.mul_43(obj->XFORM(), skeleton->LL_GetTransform(bone));
+                Fobb box;
+                box.transform(local, world);
+                if (_valid(box)) probe(doorAimPoint(origin, dir, box));
+            }
+        }
+        if (selected.O != obj) probe(promptAnchor(obj, Icon::Door));
+    }
+    if (!selected.O) return {};
+    hit = selected;
+    return {Icon::Door, hit.O->ID(), side, promptAnchor(hit.O, Icon::Door), Device.dwFrame};
+}
+
 // The same query serves the preview and the actual use press. Some NPCs have
 // a pick shape below the visible chest. Keep direct interactions higher priority.
 InteractionPrompt aimedPrompt(CActor& actor,collide::rq_result& hit,int side,const Fvector& origin,const Fvector& dir)
@@ -205,18 +258,21 @@ InteractionPrompt aimedPrompt(CActor& actor,collide::rq_result& hit,int side,con
     }
     // Cache IDs only. Re-evaluate the live pose, talk permission and line of
     // sight for each hand, including the frame that dispatches the action.
-    static xr_vector<u16> ids;
+    static xr_vector<u16> ids, doors;
     static u32 scan=0;
     static Fvector last{};
     if(!scan || Device.dwTimeGlobal-scan>=120 || last.distance_to(actor.Position())>.35f) {
         scan=Device.dwTimeGlobal;
         last=actor.Position();
         ids.clear();
+        doors.clear();
         xr_vector<ISpatial*> nearby;
         g_pGamePersistent->SpatialSpace.q_sphere(nearby,0,STYPE_COLLIDEABLE|STYPE_RENDERABLE,last,reach+1.5f);
         for(auto* spatial:nearby) {
             auto* obj=smart_cast<CGameObject*>(spatial->dcast_GameObject());
-            if(obj && obj!=&actor && obj->cast_inventory_owner()) ids.push_back(obj->ID());
+            if(!obj || obj==&actor) continue;
+            if(obj->cast_inventory_owner()) ids.push_back(obj->ID());
+            else if(doorAction(obj->tip_text())) doors.push_back(obj->ID());
         }
     }
     InteractionPrompt best;
@@ -259,8 +315,11 @@ InteractionPrompt aimedPrompt(CActor& actor,collide::rq_result& hit,int side,con
         hit=bodyHit;
         return {bodyIcon,bodyHit.O->ID(),side,promptAnchor(bodyHit.O,bodyIcon),Device.dwFrame};
     }
-    if(best.icon==Icon::Talk) hit=selection;
-    return best;
+    if(best.icon==Icon::Talk) {
+        hit=selection;
+        return best;
+    }
+    return nearbyDoor(actor,doors,hit,side,origin,dir);
 }
 
 // One quiet dot in view while the hand is not pointed at a usable target.

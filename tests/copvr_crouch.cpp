@@ -10,6 +10,24 @@ int main()
     copvr::NavigationGate gate;
     CopVrNavigation input{};
     gate.update(true, input);
+    for (float sign : {-1.f,1.f}) {
+        input.moveY=.9f;
+        input.moveX=.3f*sign;
+        auto stick=gate.update(true,input);
+        assert(stick.forwardRun() && stick.x==0 && stick.y==.9f);
+        input.moveX=.53f*sign;
+        stick=gate.update(true,input);
+        assert(stick.forwardRun() && stick.x==input.moveX);
+        input.moveY=.25f;
+        input.moveX=.91f*sign;
+        stick=gate.update(true,input);
+        assert(!stick.forwardRun() && stick.x==input.moveX && stick.y==0);
+        input.moveY=-.95f;
+        assert(!gate.update(true,input).forwardRun());
+    }
+    input.moveX=input.moveY=0;
+    assert(copvr::movementFraction(.85f,true)==1.f && copvr::movementFraction(1.2f,true)==1.f);
+    assert(copvr::movementFraction(.5f,false)==.5f && copvr::movementFraction(0.f,true)==0.f);
     input.buttons = COPVR_RSTICK;
     assert(gate.update(true, input).pressed == COPVR_RSTICK);
     for (int i = 0; i < 90; ++i)

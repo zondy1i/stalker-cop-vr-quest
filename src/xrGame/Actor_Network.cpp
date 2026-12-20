@@ -612,9 +612,12 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
         character_physics_support()->movement()->setOutBorder();
     r_torso_tgt_roll = 0;
 
+    // Older saves can contain the pitch forced by a bloodsucker grab.
+    // Restore only the heading in VR. OpenXR supplies the live head tilt.
+    const bool localVR = strstr(Core.Params, "-copvr") && !Remote() && IsGameTypeSingle();
     r_model_yaw = E->o_torso.yaw;
     r_torso.yaw = E->o_torso.yaw;
-    r_torso.pitch = E->o_torso.pitch;
+    r_torso.pitch = localVR ? 0.f : E->o_torso.pitch;
     r_torso.roll = 0.0f; // E->o_Angle.z;
 
     unaffected_r_torso.yaw = r_torso.yaw;
@@ -626,7 +629,9 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
     else
         cam_Set(eacFirstEye);
 
-    cam_Active()->Set(-E->o_torso.yaw, E->o_torso.pitch, 0); // E->o_Angle.z);
+    cam_Active()->Set(-r_torso.yaw, r_torso.pitch, r_torso.roll);
+    if (localVR && (!fis_zero(E->o_torso.pitch) || !fis_zero(E->o_torso.roll)))
+        Msg("* CoPVR: restored level camera on spawn (old pitch=%.3f roll=%.3f)", E->o_torso.pitch, E->o_torso.roll);
 
     // *** movement state - respawn
     // mstate_wishful			= 0;
@@ -695,7 +700,7 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 
     //--------------------------------------------------------------
     inventory().SetPrevActiveSlot(NO_ACTIVE_SLOT);
-    if(strstr(Core.Params,"-copvr") && !Remote() && IsGameTypeSingle()) {
+    if (localVR) {
         copvr_game::primaryHand()=copvr::dominantHand();
         copvr::automaticEquip().spawned();
     }

@@ -18,6 +18,7 @@ namespace xray::render::RENDER_NAMESPACE
 #if defined(XR_RENDER_GLES) && defined(XR_PLATFORM_ANDROID)
 bool copvrSuiteBindPost(SPass* pass);
 extern "C" int copvr_light_resolve_mode(unsigned);
+extern thread_local bool copvrRebindForward;
 thread_local bool copvrKeepLowSky{};
 struct LowSkyScope {
     bool saved;
@@ -380,14 +381,25 @@ void CRenderTarget::phase_combine()
         // Forward shaders only sample s_image ($user$generic0) when water SSR (r3_water_refl > 0) is enabled.
         const bool needForwardCopy = !copvrVr || (ps_r_water_reflection > 0 && !fwdGraph.mapSorted.empty());
         if (needForwardCopy)
-        {
             rt_Generic_0_r->copy_into(*rt_Forward);
-            u_setrt(RCache, rt_Forward, nullptr, nullptr, rt_MSAADepth);
-        }
-        else
+        const auto& forwardColor = needForwardCopy ? rt_Forward : rt_Generic_0_r;
+#ifdef XR_PLATFORM_ANDROID
+        const bool resetEye = copvrVr && resolveEye >= 0 && resolveEye < 2 && !_menu_pp;
+        copvrRebindForward = resetEye;
+#endif
+        u_setrt(RCache, forwardColor, nullptr, nullptr, rt_MSAADepth);
+#ifdef XR_PLATFORM_ANDROID
+        copvrRebindForward = false;
+        if (resetEye)
         {
-            u_setrt(RCache, rt_Generic_0_r, nullptr, nullptr, rt_MSAADepth);
+            // Recover from a stale eye binding without clearing opaque depth.
+            const GLenum buffer = GL_COLOR_ATTACHMENT0;
+            glDrawBuffers(1, &buffer);
+            const D3D_VIEWPORT vp = {0, 0, forwardColor->dwWidth, forwardColor->dwHeight, 0.f, 1.f};
+            RCache.SetViewport(vp);
+            RCache.set_Scissor(nullptr);
         }
+#endif
 #else
         u_setrt(RCache, rt_Generic_0_r, nullptr, nullptr, rt_MSAADepth); // LDR RT
 #endif

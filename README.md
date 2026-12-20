@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="media/cover.svg" width="100%" alt="S.T.A.L.K.E.R. Call of Pripyat VR · Meta Quest · Alpha 2">
+  <img src="media/cover.svg" width="100%" alt="S.T.A.L.K.E.R. Call of Pripyat VR · Meta Quest · Alpha 3">
 </p>
 
 <p align="center">
-  <a href="https://github.com/zondy1i/stalker-cop-vr-quest/releases/download/v0.1.0-alpha.2/CoPVR-Quest-Alpha2.apk"><strong>Download APK</strong></a>　·　
+  <a href="https://github.com/zondy1i/stalker-cop-vr-quest/releases/download/v0.1.0-alpha.3/CoPVR-Quest-Alpha3.apk"><strong>Download APK</strong></a>　·　
   <a href="https://github.com/zondy1i/stalker-cop-vr-quest/releases"><strong>Releases</strong></a>　·　
   <a href="#installation">Installation</a>　·　
   <a href="#screenshots">Screenshots</a>　·　
@@ -30,30 +30,30 @@ Explore the Zone in standalone VR. Check the PDA on your forearm, draw a weapon 
 > [!TIP]
 > For the best experience on Quest, choose **Balanced**, set the refresh rate to **72 Hz** and turn **ASW on**.
 
-**Alpha 2** is an early test build. Expect frame drops, freezes, visual glitches and occasional crashes. I’ve tested on **Quest 3S**. Reports from other Quest models are especially helpful.
+**Alpha 3** is an early test build. Expect frame drops, freezes, visual glitches and occasional crashes. I tested earlier builds on **Quest 3S**. Reports from other Quest models are especially helpful.
 
 > **Found a bug?** Please report it in [GitHub Issues](https://github.com/zondy1i/stalker-cop-vr-quest/issues), even if we’ve already talked about it on Discord. I work on this in my spare time and will fix what I can, when I can. I can’t promise a timeline for individual fixes.
 
-## What’s new in Alpha 2
+## What’s new in Alpha 3
 
-- Added an on-screen keyboard for naming saves in English and Russian.
-- Fixed a crash when saving from the menu.
-- Fixed **Exit Game**. It now closes the game on Quest.
-- Fixed the death screen. Press **A** to load the last save (**X** in left-handed mode) or **B** to open the menu.
-- Added direct downloads from your **Steam** or **GOG** library on Quest.
-- Optimized rendering to improve frame rates.
-- Fixed water appearing in only one eye on some graphics presets.
-- You can now pick up dropped magazines. Point a free hand at the magazine and squeeze the grip.
+- **Sprint** now toggles when you click the movement stick, even while standing still. After stopping, strafing or crouching, move forward again to resume sprinting. If you run out of stamina, sprinting resumes once you recover. The controller gives a short vibration when you toggle sprint.
+- **Ladders** are easier to climb. Squeeze the grip near a rung and pull your hand down. You now have a little extra time to switch hands. Keep pulling near the top and the game will gently lift you onto a clear landing ahead or to the side.
+- **Doors** are easier to open and close. If you aim slightly past the edge of a door, the game helps you select it. Interaction range is unchanged.
+- **Bloodsucker** grabs no longer force the camera to turn or sway. If a previous attack left your horizon tilted, load your existing save in Alpha 3. The game will level the camera automatically. No need to start over.
+- **Stereo rendering** for water, rain, fire and fences has changed for each eye. If an effect or object still appears in only one eye, please include your Quest model, in-game location and graphics settings in your report.
+
+Special thanks to [@TomasGameDev](https://github.com/TomasGameDev) for the detailed [report in #4](https://github.com/zondy1i/stalker-cop-vr-quest/issues/4) and for supporting the project with a donation! ❤️
 
 ## Known issues
 
+- [Issue #4](https://github.com/zondy1i/stalker-cop-vr-quest/issues/4) remains open for feedback on flashlight controls, medkit use and virtual hand size.
 - **Medium** · Arm movement — The virtual elbows bend only when the controllers are very close to the body, making the watch and PDA hard to read.
 
 ## Installation
 
-You need the **[Alpha 2 APK](https://github.com/zondy1i/stalker-cop-vr-quest/releases/download/v0.1.0-alpha.2/CoPVR-Quest-Alpha2.apk)** and your own copy of **S.T.A.L.K.E.R. Call of Pripyat 1.6.02** (classic edition). The APK includes the VR files. The original game files are installed separately.
+You need the **[Alpha 3 APK](https://github.com/zondy1i/stalker-cop-vr-quest/releases/download/v0.1.0-alpha.3/CoPVR-Quest-Alpha3.apk)** and your own copy of **S.T.A.L.K.E.R. Call of Pripyat 1.6.02** (classic edition). The APK includes the VR files. The original game files are installed separately.
 
-1. **Install the APK** on Quest with SideQuest or another APK installer. If you’re updating from Alpha 1, install over the existing app and keep your game folder.
+1. **Install the APK** on Quest with SideQuest or another APK installer. If you’re updating from Alpha 1 or Alpha 2, install over the existing app and keep your game folder.
 2. Open **Unknown Sources → S.T.A.L.K.E.R. CoP VR** in your Quest library. Select **Allow access**, grant file access and return to the launcher.
 3. **Choose where to get the game files.** If the launcher already shows your game folder, skip to step 4.
 
